@@ -1,0 +1,4 @@
+# 复制本文件为 local.properties，并把路径改成你本机的 Android SDK 目录
+# Windows 下反斜杠要转义：
+# sdk.dir=D\:\\androidsdk
+# 也可以不建本文件，改为设置环境变量 ANDROID_HOME / ANDROID_SDK_ROOT
