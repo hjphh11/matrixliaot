@@ -2,7 +2,6 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），界面按微信的四栏结构实现（消息 / 通讯录 / 发现 / 我）。
 
-- 独立工程位置：`D:\zm\matrixliaot`
 - 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.4.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
