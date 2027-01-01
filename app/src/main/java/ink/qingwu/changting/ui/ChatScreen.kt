@@ -1,5 +1,17 @@
 package ink.qingwu.changting.ui
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.*
+import ink.qingwu.changting.data.canForward
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,7 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import ink.qingwu.changting.data.Quote
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -211,14 +222,44 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
             lastSeen = latest.eventId
         }
     }
-    BackHandler { if (panel != 0) panel = 0 else onBack() }
+    val context = LocalContext.current
+    var selection by remember(roomId) { mutableStateOf(emptySet<String>()) }
+    val selecting = selection.isNotEmpty()
+    var forward by remember(roomId) { mutableStateOf<List<Message>?>(null) }
+    var jump by remember(roomId) { mutableStateOf<Message?>(null) }
+    var highlight by remember(roomId) { mutableStateOf<String?>(null) }
+    val currentItems by rememberUpdatedState(items)
+    LaunchedEffect(jump) {
+        highlight = null
+        val source = jump ?: return@LaunchedEffect
+        try {
+            val id = source.relatesTo ?: repo.restoreLegacyReply(roomId, source.eventId) ?: error("原消息不可用")
+            if (id !in byId) {
+                val depth = kotlinx.coroutines.withTimeoutOrNull(30000) { repo.locateMessage(roomId, id) }
+                    ?: error("查找超时，请重试")
+                historyLimit = maxOf(historyLimit, depth + 30)
+            }
+            val index = kotlinx.coroutines.withTimeoutOrNull(3000) {
+                snapshotFlow { currentItems.indexOfFirst { it is ChatItem.Msg && it.m.eventId == id } }
+                    .first { it >= 0 }
+            } ?: error("原消息不可用")
+            listState.scrollToItem(index, -listState.layoutInfo.viewportSize.height / 3)
+            highlight = id
+            delay(1500)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Toast.makeText(context, e.message ?: "原消息不可用", Toast.LENGTH_SHORT).show() }
+        finally { if (jump == source) jump = null }
+    }
+    BackHandler { if (selecting) selection = emptySet() else if (panel != 0) panel = 0 else onBack() }
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
-            title = title,
-            subtitle = subtitle,
-            onBack = onBack,
+            title = if (selecting) "已选择 ${selection.size} 条" else title,
+            subtitle = if (selecting) null else subtitle,
+            onBack = { if (selecting) selection = emptySet() else onBack() },
             right = {
+                if (selecting) TextButton(onClick = { selection = emptySet() }) { Text("取消") }
+                else
                 Box(
                     Modifier.size(48.dp).clickable { onOpenInfo(roomId) },
                     contentAlignment = Alignment.Center
@@ -241,6 +282,9 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                     "此聊天已开启端到端加密，当前版本无法解密消息。",
                     WeColors.WarnBg, WeColors.WarnText
                 )
+            }
+            if (jump != null && highlight == null) {
+                TextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
             }
             LazyColumn(
                 // Anchor the newest row above the composer as the keyboard or panels resize it.
@@ -283,12 +327,21 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                                 avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
                                 reactions = reactions[m.eventId],
                                 quote = quoteFor(roomId, m.relatesTo, byId[m.relatesTo], m.fallback, revision, m.eventId),
+                                selecting = selecting,
+                                selected = m.eventId in selection,
+                                highlighted = highlight == m.eventId,
+                                jump = { jump = m },
                                 onAction = { action ->
-                                    if (action == "引用回复") {
+                                    if (action == "多选" && m.canForward()) {
+                                        focus.clearFocus()
+                                        panel = 0
+                                        selection = if (m.eventId in selection) selection - m.eventId else selection + m.eventId
+                                    } else if (action == "转发") forward = listOf(m)
+                                    else if (action == "引用") {
                                         reply = m.eventId
                                         panel = 0
                                         inputFocus.requestFocus()
-                                    } else pending = m to action
+                                    } else if (action != "多选") pending = m to action
                                 },
                                 onRetry = { repo.retryMessage(roomId, m.eventId) },
                                 onImageClick = { previewUrl = it }
@@ -337,43 +390,61 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                 }
             }
 
-            when (panel) {
-                1 -> EmojiPanel(onPick = { draft += it })
-                2 -> PlusPanel(onPickImage = {
-                    panel = 0
-                    picker.launch("image/*")
-                })
-            }
-
-            reply?.let { id ->
-                val target = quoteFor(roomId, id, byId[id], null, revision)
-                ReplyBar(target ?: Quote("回复", "正在读取原消息…")) { reply = null }
-            }
-            InputBar(
-                inputFocus = inputFocus,
-                draft = draft,
-                onDraft = { v ->
-                    draft = v
-                    if (v.isNotEmpty()) repo.notifyTyping(roomId)
-                },
-                panel = panel,
-                onTogglePanel = { which ->
-                    focus.clearFocus()
-                    panel = if (panel == which) 0 else which
-                },
-                onFocus = { if (panel != 0) panel = 0 },
-                onSend = {
-                    val text = draft.trim()
-                    if (text.isNotEmpty()) {
-                        repo.sendText(roomId, text, reply)
-                        reply = null
-                        draft = ""
-                    }
+            if (selecting) {
+                TextButton(modifier = Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding(),
+                    onClick = {
+                        val chosen = msgs.filter { it.eventId in selection && it.canForward() }
+                        if (chosen.size == selection.size) forward = chosen
+                        else {
+                            selection = chosen.map { it.eventId }.toSet()
+                            Toast.makeText(context, "已移除不可用消息，请重新确认", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("逐条转发（${selection.size}）", color = WeColors.Action) }
+            } else {
+                when (panel) {
+                    1 -> EmojiPanel(onPick = { draft += it })
+                    2 -> PlusPanel(onPickImage = {
+                        panel = 0
+                        picker.launch("image/*")
+                    })
                 }
-            )
+
+                reply?.let { id ->
+                    val target = quoteFor(roomId, id, byId[id], null, revision)
+                    ReplyBar(target ?: Quote("回复", "正在读取原消息…")) { reply = null }
+                }
+                InputBar(
+                    inputFocus = inputFocus,
+                    draft = draft,
+                    onDraft = { v ->
+                        draft = v
+                        if (v.isNotEmpty()) repo.notifyTyping(roomId)
+                    },
+                    panel = panel,
+                    onTogglePanel = { which ->
+                        focus.clearFocus()
+                        panel = if (panel == which) 0 else which
+                    },
+                    onFocus = { if (panel != 0) panel = 0 },
+                    onSend = {
+                        val text = draft.trim()
+                        if (text.isNotEmpty()) {
+                            repo.sendText(roomId, text, reply)
+                            reply = null
+                            draft = ""
+                        }
+                    }
+                )
+            }
         }
     }
 
+    forward?.let { batch ->
+        ForwardDialog(batch) { done ->
+            forward = null
+            if (done) selection = emptySet()
+        }
+    }
     pending?.let { (message, action) ->
         MessageActionDialog(message, action) {
             if (it && action in setOf("撤回", "删除") && reply == message.eventId) reply = null
@@ -408,22 +479,32 @@ private fun MessageRow(
     avatarUrl: String?,
     reactions: List<Pair<String, Int>>?,
     quote: Quote?,
+    selecting: Boolean,
+    selected: Boolean,
+    highlighted: Boolean,
+    jump: () -> Unit,
     onAction: (String) -> Unit,
     onRetry: () -> Unit,
     onImageClick: (String) -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+        Modifier.fillMaxWidth()
+            .background(if (highlighted) Color(0x66FFCB42) else if (selected) Color(0x2407C160) else Color.Transparent)
+            .then(if (selecting && m.canForward()) Modifier.clickable { onAction("多选") } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top
     ) {
+        if (selecting) {
+            Checkbox(selected, null, enabled = m.canForward(), modifier = Modifier.size(40.dp))
+        }
         if (!mine) {
             WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp)
             Spacer(Modifier.width(8.dp))
         }
         Column(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            modifier = Modifier.weight(1f, fill = false).widthIn(max = 320.dp)
+            modifier = Modifier.weight(1f, fill = selecting && mine).widthIn(max = 320.dp)
         ) {
             if (showName) {
                 Text(
@@ -449,7 +530,7 @@ private fun MessageRow(
                     }
                     Spacer(Modifier.width(6.dp))
                 }
-                MessageBubble(m, mine, quote, onAction, onImageClick)
+                MessageBubble(m, mine, quote, selecting, jump, onAction, onImageClick)
             }
             if (m.edited) Text("已编辑", color = WeColors.TextHint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
             if (!reactions.isNullOrEmpty()) {
@@ -646,28 +727,58 @@ private fun PlusPanel(onPickImage: () -> Unit) {
 
 @Composable
 private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.Center
-        ) {
+    val repo = LocalRepo.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scale by remember(url) { mutableFloatStateOf(1f) }
+    var offset by remember(url) { mutableStateOf(Offset.Zero) }
+    var saving by remember { mutableStateOf(false) }
+    fun save(uri: android.net.Uri?) {
+        saving = true
+        scope.launch {
+            try {
+                repo.saveImage(url, uri)
+                Toast.makeText(context, if (uri == null) "已保存到相册" else "图片已保存", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Toast.makeText(context, "保存失败，请检查网络和存储空间", Toast.LENGTH_SHORT).show() }
+            finally { saving = false }
+        }
+    }
+    val destination = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/*")) {
+        if (it != null) save(it)
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             MatrixImage(
-                url = url,
-                thumbPx = null,
-                modifier = Modifier.fillMaxSize(),
+                url = url, thumbPx = null,
+                modifier = Modifier.fillMaxSize()
+                    .pointerInput(url) {
+                        detectTapGestures(onTap = { onDismiss() }, onDoubleTap = { point ->
+                            scale = if (scale > 1f) 1f else 2.5f
+                            offset = (Offset(size.width / 2f, size.height / 2f) - point) * (scale - 1f)
+                        })
+                    }
+                    .pointerInput(url) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val next = (scale * zoom).coerceIn(1f, 6f)
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val limit = center * (next - 1f)
+                            val moved = offset + pan + (offset + center - centroid) * (next / scale - 1f)
+                            offset = Offset(moved.x.coerceIn(-limit.x, limit.x), moved.y.coerceIn(-limit.y, limit.y))
+                            scale = next
+                        }
+                    }
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
                 contentScale = ContentScale.Fit,
                 placeholder = { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
             )
+            TextButton(enabled = !saving, onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= 29) save(null)
+                else destination.launch("Changting_${System.currentTimeMillis()}")
+            }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
+                .background(Color.Black.copy(.65f), RoundedCornerShape(24.dp))) {
+                Text(if (saving) "保存中…" else "保存图片", color = Color.White)
+            }
         }
     }
 }

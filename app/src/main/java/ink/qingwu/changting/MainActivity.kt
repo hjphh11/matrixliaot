@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(opacity) { opacity.animateTo(1f, tween(185)) }
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }) {
                         ChangtingRoot(pendingRoom)
+                        ink.qingwu.changting.ui.StartupUpdateDialog()
                     }
                 }
             }
@@ -64,6 +65,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(EXTRA_ROOM_ID)?.let { pendingRoom.value = it }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as ChangtingApp).updates.checkOnLaunch()
     }
 
     override fun onResume() {

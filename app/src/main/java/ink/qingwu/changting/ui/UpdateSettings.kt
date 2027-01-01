@@ -6,6 +6,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -28,7 +31,24 @@ import ink.qingwu.changting.UpdateSource
 import kotlinx.coroutines.launch
 
 @Composable
-fun UpdateSettings() {
+fun StartupUpdateDialog() {
+    val updates = (LocalContext.current.applicationContext as ChangtingApp).updates
+    val visible by updates.startupPrompt.collectAsStateWithLifecycle()
+    if (!visible) return
+    Dialog(onDismissRequest = { updates.startupPrompt.value = false }) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                UpdateSettings(checkOnOpen = false)
+                TextButton(onClick = { updates.startupPrompt.value = false }, modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
+                    Text("稍后再说")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateSettings(checkOnOpen: Boolean = true) {
     val context = LocalContext.current
     val updates = (context.applicationContext as ChangtingApp).updates
     val state by updates.state.collectAsStateWithLifecycle()
@@ -38,7 +58,10 @@ fun UpdateSettings() {
     var verifying by remember { mutableStateOf(false) }
     var message by remember(state.source, state.ready) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        if (!updates.state.value.busy && updates.state.value.ready == null) updates.check()
+        if (checkOnOpen) {
+            updates.startupPrompt.value = false
+            if (!updates.state.value.busy && updates.state.value.ready == null) updates.check()
+        }
     }
 
     fun install() {

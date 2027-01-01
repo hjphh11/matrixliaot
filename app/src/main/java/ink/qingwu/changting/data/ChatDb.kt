@@ -504,6 +504,11 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     ).use { if (it.moveToFirst()) it.toMessage() else null }
 
     @Synchronized
+    fun historyDepth(room: String, ts: Long): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM messages WHERE room_id=? AND ts>=?", arrayOf(room, ts.toString())
+    ).use { it.moveToFirst(); it.getInt(0) }
+
+    @Synchronized
     fun messageCount(): Long = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system')", null
     ).use { it.moveToFirst(); it.getLong(0) }

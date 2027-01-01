@@ -68,6 +68,11 @@ internal class MediaCache(private val root: File) {
         }
     }
 
+    fun originalImage(url: String): ByteArray? {
+        val file = fileFor(MediaKind.IMAGE, "${MediaKind.IMAGE.folder}/0/$url")
+        return try { if (file.isFile) file.readBytes() else null } catch (_: IOException) { null }
+    }
+
     suspend fun load(
         url: String, kind: MediaKind, pixels: Int?,
         fetch: suspend () -> ByteArray?, decode: (ByteArray) -> ImageBitmap?

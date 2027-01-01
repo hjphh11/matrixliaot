@@ -112,6 +112,12 @@ data class Message(
     val fallback: Quote? = null
 )
 
+fun Message.canForward() = status == "sent" && !redacted && when (kind) {
+    "text", "notice", "emote" -> body.isNotBlank()
+    "image", "audio", "video", "file", "sticker" -> mediaUrl?.startsWith("mxc://") == true
+    else -> false
+}
+
 data class Member(
     val roomId: String,
     val userId: String,

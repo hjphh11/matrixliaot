@@ -50,11 +50,30 @@ class AppUpdates(private val context: Context) {
 
     fun cancel() { active?.cancel() }
 
-    fun check(source: UpdateSource = state.value.source) {
+    val startupPrompt = MutableStateFlow(false)
+
+    private var lastLaunchCheck: Long? = null
+
+    fun checkOnLaunch() {
+        if (active != null || startupPrompt.value) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastLaunchCheck?.let { now - it < 30_000 } == true) return
+        lastLaunchCheck = now
+        val preferred = if (prefs.getBoolean("rain", false)) UpdateSource.RAIN else UpdateSource.GITHUB
+        check(preferred, automatic = true)
+    }
+
+    fun check(source: UpdateSource = state.value.source, automatic: Boolean = false, retry: Boolean = true) {
         if (active != null) return
-        prefs.edit { putBoolean("rain", source == UpdateSource.RAIN) }
+        if (!automatic) prefs.edit { putBoolean("rain", source == UpdateSource.RAIN) }
         val start = UpdateState(source)
-        runRequest(start, source.manifest) { call ->
+        runRequest(start, source.manifest, finished = { result ->
+            if (automatic && result.release != null && result.release.code > BuildConfig.VERSION_CODE) {
+                startupPrompt.value = true
+            } else if (automatic && retry && (result.error != null || (result.release?.code ?: 0) < BuildConfig.VERSION_CODE)) {
+                check(UpdateSource.entries.first { it != source }, automatic = true, retry = false)
+            }
+        }) { call ->
             val release = call.execute().use { response ->
                 if (!response.isSuccessful) throw Failure("暂时无法获取版本信息，请切换下载源或稍后重试")
                 val body = response.peekBody(65537).bytes()
@@ -120,7 +139,7 @@ class AppUpdates(private val context: Context) {
         }
     }
 
-    private fun runRequest(start: UpdateState, url: String, work: (Call) -> UpdateState) {
+    private fun runRequest(start: UpdateState, url: String, finished: (UpdateState) -> Unit = {}, work: (Call) -> UpdateState) {
         val call = client.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build())
         active = call
         state.value = start.copy(busy = true)
@@ -138,6 +157,7 @@ class AppUpdates(private val context: Context) {
             } finally {
                 active = null
             }
+            if (!call.isCanceled()) finished(state.value)
         }
     }
 

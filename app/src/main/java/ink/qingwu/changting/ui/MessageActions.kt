@@ -9,7 +9,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ink.qingwu.changting.data.canForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,13 +49,12 @@ internal fun quoteFor(room: String, id: String?, local: Message?, fallback: Quot
 }
 
 @Composable
-private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier, onImage: ((String) -> Unit)? = null) {
+private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
     Row(modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = .055f))
         .height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(3.dp).fillMaxHeight().background(WeColors.Action))
         quote.image?.let { url ->
-            MatrixImage(url, Modifier.padding(start = 9.dp).size(40.dp).clip(RoundedCornerShape(4.dp))
-                .clickable(enabled = onImage != null) { onImage?.invoke(url) }, thumbPx = 480)
+            MatrixImage(url, Modifier.padding(start = 9.dp).size(40.dp).clip(RoundedCornerShape(4.dp)), thumbPx = 480)
         }
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(quote.author, color = WeColors.Action, fontWeight = FontWeight.Medium,
@@ -70,20 +75,23 @@ internal fun ReplyBar(quote: Quote, close: () -> Unit) {
 }
 
 @Composable
-internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, action: (String) -> Unit, image: (String) -> Unit) {
+internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: Boolean, jump: () -> Unit, action: (String) -> Unit, image: (String) -> Unit) {
     var menu by remember(m.eventId) { mutableStateOf(false) }
     val photo = m.kind == "image"
     val caption = photo && m.filename != null && m.body != m.filename
+    val hold = { if (!selecting) menu = true }
     val framed = !photo || quote != null || caption
     Box {
         Column(Modifier.clip(RoundedCornerShape(6.dp))
             .background(if (!framed) Color.Transparent else if (mine) WeColors.BubbleMine else Color.White)
-            .combinedClickable(onLongClickLabel = "消息操作", onLongClick = { menu = true },
-                onClickLabel = if (photo) "查看大图" else "消息操作",
-                onClick = { if (photo) m.mediaUrl?.let(image) else menu = true })
+            .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
+                onClickLabel = if (photo) "查看大图" else null,
+                onClick = { if (selecting) action("多选") else if (photo) m.mediaUrl?.let(image) })
             .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (quote != null) QuotePreview(quote, onImage = image)
+            if (quote != null) QuotePreview(quote, Modifier.combinedClickable(
+                onLongClick = hold, onClickLabel = "跳转到原消息",
+                onClick = { if (selecting) action("多选") else jump() }))
             if (photo) ImageBubble(m)
             if (!photo || caption) {
                 val text = when (m.kind) {
@@ -95,24 +103,123 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, action: (St
                 Text(text, fontSize = 16.sp, lineHeight = 22.sp, color = WeColors.TextPrimary)
             }
         }
-        DropdownMenu(menu, { menu = false }, modifier = Modifier.width(144.dp),
-            shape = RoundedCornerShape(8.dp), containerColor = Color(0xFF2B2B2B)) {
+        if (menu && (m.kind != "encrypted" || m.status in setOf("sent", "failed"))) {
             val sent = m.status == "sent"
             val options = buildList {
-                if (sent && m.kind != "encrypted") add("引用回复")
-                if (m.kind != "encrypted") add(if (photo) "复制图片" else "复制")
-                if (mine && sent && m.kind in setOf("text", "notice", "emote", "image")) add("编辑")
-                if (mine && sent) add("撤回")
-                if (sent || m.status == "failed") add("删除")
+                if (m.canForward()) add("转发" to Icons.AutoMirrored.Outlined.Forward)
+                if (m.kind != "encrypted") add("复制" to Icons.Outlined.ContentCopy)
+                if (mine && sent && m.kind in setOf("text", "notice", "emote", "image")) add("编辑" to Icons.Outlined.Edit)
+                if (sent || m.status == "failed") add("删除" to Icons.Outlined.Delete)
+                if (m.canForward()) add("多选" to Icons.Outlined.Checklist)
+                if (sent && m.kind != "encrypted") add("引用" to Icons.Outlined.FormatQuote)
+                if (mine && sent) add("撤回" to Icons.AutoMirrored.Outlined.Undo)
             }
-            options.forEach { label ->
-                DropdownMenuItem(text = { Text(label, color = Color.White, fontSize = 16.sp) }, onClick = {
-                    menu = false
-                    action(label)
-                })
+            val columns = if (options.size == 5 && options.last().first == "引用") 4 else minOf(5, options.size)
+            DropdownMenu(true, { menu = false }, modifier = Modifier.width((columns * 58).dp),
+                shape = RoundedCornerShape(8.dp), containerColor = Color(0xFF404040)) {
+                options.chunked(columns).forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color.White.copy(.13f))
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { (label, icon) ->
+                            Column(Modifier.weight(1f).clickable {
+                                menu = false
+                                action(label)
+                            }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Text(label, color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+                        if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
+                    }
+                }
             }
         }
     }
+}
+
+private data class Recipient(val name: String, val id: String, val avatar: String?, val contact: Boolean)
+
+@Composable
+internal fun ForwardDialog(messages: List<Message>, close: (Boolean) -> Unit) {
+    val repo = LocalRepo.current
+    val rooms by repo.rooms.collectAsStateWithLifecycle()
+    val contacts by repo.contacts.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var people by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf<Recipient?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var sent by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val choices = remember(rooms, contacts, people, query) {
+        val list = if (people) contacts.map { Recipient(it.displayName.ifBlank { it.userId }, it.userId, it.avatarUrl, true) }
+        else rooms.filter { it.membership == "join" && !it.isSpace && !it.encrypted && !it.isDirect }
+            .map { Recipient(it.name.ifBlank { it.roomId }, it.roomId, it.avatarUrl, false) }
+        list.filter { it.name.contains(query.trim(), true) || it.id.contains(query.trim(), true) }
+    }
+    val recipient = target
+    fun dismiss() {
+        if (!busy) {
+            if (recipient != null && sent == 0) { target = null; error = null }
+            else close(sent > 0)
+        }
+    }
+    AlertDialog(onDismissRequest = { dismiss() }, title = {
+        Text(if (recipient == null) "选择转发对象" else "发送给 ${recipient.name}", fontSize = 18.sp)
+    }, text = {
+        Column {
+            if (recipient == null) {
+                Row {
+                    listOf("联系人", "聊天室").forEachIndexed { i, label ->
+                        TextButton(onClick = { people = i == 0 }, modifier = Modifier.weight(1f)) {
+                            Text(label, color = if (people == (i == 0)) WeColors.Action else WeColors.TextSecondary)
+                        }
+                    }
+                }
+                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索名称或 ID") })
+                if (choices.isEmpty()) Text("暂无匹配对象", Modifier.padding(16.dp))
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    items(choices) { item ->
+                        Row(Modifier.fillMaxWidth().clickable { target = item }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            WeAvatar(url = item.avatar, name = item.name, size = 38.dp)
+                            Column(Modifier.padding(start = 10.dp)) {
+                                Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.id, fontSize = 11.sp, color = WeColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(recipient.id, fontSize = 12.sp)
+                Text("逐条转发 ${messages.size} 条消息", Modifier.padding(vertical = 12.dp))
+                if (busy || sent > 0) Text("已发送 $sent / ${messages.size}")
+                error?.let { Text(it, color = WeColors.ErrorText) }
+            }
+        }
+    }, confirmButton = {
+        if (recipient != null) TextButton(enabled = !busy, onClick = {
+            busy = true
+            error = null
+            scope.launch {
+                try {
+                    val room = if (recipient.contact) repo.openDirect(recipient.id).getOrThrow() else recipient.id
+                    while (sent < messages.size) {
+                        repo.forward(room, messages[sent])
+                        sent++
+                    }
+                    Toast.makeText(context, "已转发", Toast.LENGTH_SHORT).show()
+                    close(true)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "转发失败" }
+                finally { busy = false }
+            }
+        }) { Text(if (error == null) "发送" else "重试") }
+    }, dismissButton = {
+        TextButton(enabled = !busy, onClick = { dismiss() }) { Text(if (recipient != null && sent == 0) "返回" else "取消") }
+    })
 }
 
 @Composable

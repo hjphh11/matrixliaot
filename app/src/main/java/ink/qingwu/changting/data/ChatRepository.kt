@@ -39,6 +39,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.unifiedpush.android.connector.UnifiedPush
 
 /**
@@ -1229,6 +1230,89 @@ class ChatRepository(context: Context) {
                 throw MatrixException.local("图片复制失败")
         }
         androidx.core.content.FileProvider.getUriForFile(appContext, appContext.packageName + ".updates", file)
+    }
+
+    suspend fun locateMessage(room: String, id: String): Int = withContext(Dispatchers.IO) {
+        val seen = hashSetOf<String>()
+        var more = true
+        while (true) {
+            if (db.deleted(room, id)) error("原消息已从本机删除")
+            val m = db.getMessage(id)
+            if (m != null && m.roomId == room) {
+                if (m.redacted) error("原消息已撤回")
+                return@withContext db.historyDepth(room, m.ts)
+            }
+            if (!more) break
+            more = loadOlderMessages(room, seen)
+        }
+        error("未找到原消息")
+    }
+
+    suspend fun forward(room: String, source: Message) = withContext(Dispatchers.IO) {
+        val client = api ?: error("请重新登录")
+        val target = db.getRoom(room)
+        check(target?.membership == "join" && !target.encrypted) { "无法向此聊天转发" }
+        val m = db.getMessage(source.eventId)
+        check(m != null && m.copy(relatesTo = source.relatesTo) == source && m.canForward()) { "原消息已变化，请重新选择" }
+        val content = buildJsonObject {
+            val media = m.kind in setOf("image", "file", "audio", "video", "sticker")
+            put("msgtype", if (!media) "m.text" else if (m.kind == "sticker") "m.image" else "m.${m.kind}")
+            put("body", m.body)
+            if (media) {
+                put("url", requireNotNull(m.mediaUrl))
+                m.filename?.let { put("filename", it) }
+                putJsonObject("info") {
+                    m.mime?.let { put("mimetype", it) }
+                    if (m.width > 0) put("w", m.width)
+                    if (m.height > 0) put("h", m.height)
+                    if (m.size > 0) put("size", m.size)
+                }
+            }
+        }
+        val me = session.value?.userId ?: error("请重新登录")
+        val eventId = client.sendMessage(room, newTxnId(), content)
+        // Keep the destination visible even when sync is delayed.
+        db.transaction {
+            if (api === client && db.getMessage(eventId) == null && !db.deleted(room, eventId)) {
+                handleMessageEvent(room, buildJsonObject {}, content, eventId, me,
+                    System.currentTimeMillis(), initial = true, selfUserId = me, historical = false)
+            }
+        }
+        if (api === client) refreshFromDb()
+    }
+
+    suspend fun saveImage(url: String, destination: Uri?) = withContext(Dispatchers.IO) {
+        val bytes = when {
+            url.startsWith("mxc://") -> media?.originalImage(url) ?: api?.downloadMedia(url)
+            url.startsWith("file://") -> readLocalBytes(url)
+            else -> null
+        } ?: error("无法读取图片")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val mime = bounds.outMimeType ?: error("图片格式无效")
+        val resolver = appContext.contentResolver
+        if (destination != null) {
+            checkNotNull(resolver.openOutputStream(destination)).use { it.write(bytes) }
+        } else {
+            check(android.os.Build.VERSION.SDK_INT >= 29)
+            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
+            val values = android.content.ContentValues().apply {
+                put("_display_name", "Changting_${System.currentTimeMillis()}.$ext")
+                put("mime_type", mime)
+                put("relative_path", "Pictures/Changting")
+                put("is_pending", 1)
+            }
+            val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+            try {
+                checkNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
+                values.clear()
+                values.put("is_pending", 0)
+                check(resolver.update(uri, values, null, null) == 1)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
     }
 
     fun sendText(roomId: String, text: String, reply: String? = null) {
