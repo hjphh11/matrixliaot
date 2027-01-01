@@ -4,6 +4,7 @@ import android.app.Application
 import ink.qingwu.changting.data.ChatRepository
 
 class ChangtingApp : Application() {
+    val updates by lazy { AppUpdates(this) }
     lateinit var repo: ChatRepository
         private set
 

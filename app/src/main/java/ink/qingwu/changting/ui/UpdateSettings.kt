@@ -1,0 +1,136 @@
+package ink.qingwu.changting.ui
+
+import android.content.Intent
+import androidx.core.net.toUri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ink.qingwu.changting.BuildConfig
+import ink.qingwu.changting.ChangtingApp
+import ink.qingwu.changting.UpdateSource
+import kotlinx.coroutines.launch
+
+@Composable
+fun UpdateSettings() {
+    val context = LocalContext.current
+    val updates = (context.applicationContext as ChangtingApp).updates
+    val state by updates.state.collectAsStateWithLifecycle()
+    val release = state.release
+    val newer = release != null && release.code > BuildConfig.VERSION_CODE
+    val scope = rememberCoroutineScope()
+    var verifying by remember { mutableStateOf(false) }
+    var message by remember(state.source, state.ready) { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        if (!updates.state.value.busy && updates.state.value.ready == null) updates.check()
+    }
+
+    fun install() {
+        if (verifying) return
+        verifying = true
+        message = null
+        scope.launch {
+            try {
+                val file = updates.verifiedFile() ?: return@launch
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", file)
+                context.startActivity(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (_: android.content.ActivityNotFoundException) {
+                message = "设备没有可用的安装程序"
+            } catch (_: SecurityException) {
+                message = "系统阻止了安装，请检查安装权限"
+            } finally {
+                verifying = false
+            }
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (context.packageManager.canRequestPackageInstalls()) install()
+        else message = "请允许长亭安装应用，再点击安装"
+    }
+    val title = when {
+        verifying -> "正在校验安装包"
+        state.busy && release == null -> "正在检查更新…"
+        state.busy && state.received == release?.size -> "正在校验安装包"
+        state.busy -> "正在下载 ${release?.version}"
+        state.ready != null -> "新版本已下载"
+        newer -> "发现新版本 ${release?.version}"
+        release != null -> "当前已是最新版本"
+        state.error != null -> "检查更新失败"
+        else -> "检查更新"
+    }
+    Spacer(Modifier.height(12.dp))
+    Column(Modifier.fillMaxWidth().background(Color.White).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Text("长亭 Android  ${BuildConfig.VERSION_NAME}", color = WeColors.TextSecondary, fontSize = 14.sp)
+        if (newer && release != null) {
+            Spacer(Modifier.height(16.dp))
+            Text(release.notes, Modifier.fillMaxWidth(), fontSize = 14.sp, lineHeight = 22.sp)
+            Spacer(Modifier.height(12.dp))
+            if (state.busy) {
+                val fraction = state.received.toFloat() / release.size
+                LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth())
+                Text("${(fraction * 100).toInt()}%", color = WeColors.TextSecondary)
+            }
+        }
+        (state.error ?: message)?.let { Text(it, Modifier.padding(top = 12.dp), color = WeColors.ErrorText, fontSize = 14.sp) }
+        Spacer(Modifier.height(16.dp))
+        Button(enabled = !verifying, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            onClick = {
+                message = null
+                when {
+                    state.busy -> updates.cancel()
+                    state.ready != null -> {
+                        if (context.packageManager.canRequestPackageInstalls()) install()
+                        else try {
+                            permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, ("package:" + context.packageName).toUri()))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            message = "请在系统设置中允许长亭安装应用"
+                        }
+                    }
+                    newer -> updates.download()
+                    else -> updates.check()
+                }
+            }) {
+            Text(when {
+                state.busy -> if (newer) "取消下载" else "取消检查"
+                state.ready != null -> "安装 ${release?.version}"
+                newer -> "下载更新（%.1f MB）".format(release!!.size / 1_000_000.0)
+                else -> "重新检查"
+            })
+        }
+    }
+    Text("下载源", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 8.dp), color = WeColors.TextSecondary, fontSize = 14.sp)
+    Column(Modifier.fillMaxWidth().background(Color.White).selectableGroup()) {
+        UpdateSource.entries.forEach { source ->
+            val selected = state.source == source
+            Row(Modifier.fillMaxWidth().selectable(selected, enabled = !state.busy && !verifying, role = Role.RadioButton) {
+                updates.check(source)
+            }.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(source.title, Modifier.weight(1f), fontSize = 16.sp)
+                RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
+            }
+            if (source == UpdateSource.GITHUB) WeDivider(16.dp)
+        }
+    }
+    Text("切换来源会重新检查版本。下载完成后由系统确认安装，首次安装需允许长亭安装应用。",
+        Modifier.padding(16.dp), color = WeColors.TextSecondary, fontSize = 13.sp, lineHeight = 20.sp)
+}

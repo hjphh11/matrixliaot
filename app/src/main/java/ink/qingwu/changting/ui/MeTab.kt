@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Storage
@@ -123,6 +124,9 @@ fun MeTab() {
                             SettingsLink(Icons.Outlined.Dns, SettingsPage.SERVER.title, s.profile.serverName) {
                                 page = SettingsPage.SERVER
                             }
+                            WeDivider(56.dp)
+                            SettingsLink(Icons.Outlined.SystemUpdate, SettingsPage.UPDATE.title,
+                                "当前版本 " + ink.qingwu.changting.BuildConfig.VERSION_NAME) { page = SettingsPage.UPDATE }
                         }
                         Spacer(Modifier.height(18.dp))
                         Box(
@@ -140,6 +144,7 @@ fun MeTab() {
                         )
                         Spacer(Modifier.height(8.dp))
                     }
+                    SettingsPage.UPDATE -> UpdateSettings()
                     SettingsPage.STORAGE -> StorageSettings(usage) { usage = it }
                     SettingsPage.NOTIFICATIONS -> {
                         Spacer(Modifier.height(10.dp))
@@ -378,5 +383,5 @@ private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.T
     }
 }
 private enum class SettingsPage(val title: String) {
-    MAIN("设置"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议")
+    MAIN("设置"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
 }
