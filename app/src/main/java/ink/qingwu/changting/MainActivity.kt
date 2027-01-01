@@ -7,19 +7,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ink.qingwu.changting.ui.ChangtingTheme
 import ink.qingwu.changting.ui.ChatScreen
 import ink.qingwu.changting.ui.HomeScreen
+import ink.qingwu.changting.ui.RoomActionScreen
 import ink.qingwu.changting.ui.LocalRepo
 import ink.qingwu.changting.ui.LoginScreen
+import ink.qingwu.changting.ui.PageTransition
 import ink.qingwu.changting.ui.RoomInfoScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -38,7 +48,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalRepo provides repo) {
                 ChangtingTheme {
-                    ChangtingRoot(pendingRoom)
+                    val signedIn by repo.session.collectAsStateWithLifecycle()
+                    val opacity = remember(signedIn != null) { Animatable(0f) }
+                    LaunchedEffect(opacity) { opacity.animateTo(1f, tween(185)) }
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }) {
+                        ChangtingRoot(pendingRoom)
+                    }
                 }
             }
         }
@@ -91,23 +106,36 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
         return
     }
 
-    when {
-        route.startsWith("chat:") -> {
-            val roomId = route.removePrefix("chat:")
-            ChatScreen(
-                roomId = roomId,
-                onBack = { route = "home" },
-                onOpenInfo = { route = "info:$roomId" }
-            )
+    val pages = rememberSaveableStateHolder()
+    PageTransition(route, { path ->
+        when {
+            path.startsWith("info:") -> 2
+            path != "home" -> 1
+            else -> 0
         }
-        route.startsWith("info:") -> {
-            val roomId = route.removePrefix("info:")
-            RoomInfoScreen(
-                roomId = roomId,
-                onBack = { route = "chat:$roomId" },
-                onLeft = { route = "home" }
-            )
+    }) { visible ->
+        val roomId = visible.substringAfter(':')
+        pages.SaveableStateProvider(visible) {
+            when {
+                visible.startsWith("chat:") -> ChatScreen(
+                    roomId = roomId,
+                    onBack = { route = "home" },
+                    onOpenInfo = { route = "info:$roomId" }
+                )
+                visible.startsWith("info:") -> RoomInfoScreen(
+                    roomId = roomId,
+                    onBack = { route = "chat:$roomId" },
+                    onLeft = {
+                        pages.removeState("chat:$roomId")
+                        route = "home"
+                    }
+                )
+                visible == "home" -> HomeScreen(
+                    onOpenRoom = { route = "chat:$it" },
+                    onAction = { route = it }
+                )
+                else -> RoomActionScreen(visible, { route = "home" }, { route = "chat:$it" })
+            }
         }
-        else -> HomeScreen(onOpenRoom = { roomId -> route = "chat:$roomId" })
     }
 }

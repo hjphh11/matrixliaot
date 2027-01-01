@@ -22,10 +22,22 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private fun networkFailure(error: Exception) = MatrixException.local(when (error) {
+    is UnknownHostException -> "无法解析服务器地址，请检查地址和网络"
+    is SocketTimeoutException -> "服务器响应超时，请稍后重试"
+    is SSLException -> "无法建立安全连接，请检查服务器证书和设备时间"
+    is ConnectException -> "无法连接服务器，请检查网络或服务器地址"
+    else -> "网络连接中断，请稍后重试"
+})
 
 /**
  * 薄的 Matrix Client-Server API 客户端。
@@ -98,7 +110,7 @@ class MatrixApi(
                 Raw(resp.code, resp.body?.bytes() ?: ByteArray(0))
             }
         } catch (e: Exception) {
-            throw MatrixException.local("网络错误：${e.message ?: "无法连接服务器"}")
+            throw networkFailure(e)
         }
         if (raw.code == 401 && auth && retryAuth) {
             val errcode = runCatching {
@@ -182,6 +194,23 @@ class MatrixApi(
 
     // ---------------------------------------------------------------- 同步
 
+    suspend fun olderMessages(roomId: String, from: String?): JsonObject = withContext(Dispatchers.IO) {
+        val url = cs("/rooms/${enc(roomId)}/messages").toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("dir", "b")
+            ?.addQueryParameter("limit", "100")
+            ?.apply { if (from != null) addQueryParameter("from", from) }
+            ?.build() ?: throw MatrixException.local("服务器地址无效")
+        val raw = getCancellable(url.toString())
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
+    suspend fun setAvatar(userId: String, mxc: String) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("avatar_url", mxc) }
+        val raw = send("PUT", cs("/profile/${enc(userId)}/avatar_url"), jsonBody = body.toString())
+        if (raw.code !in 200..299) throw errorFrom(raw)
+    }
+
     suspend fun sync(since: String?, timeoutMs: Int, filter: String): JsonObject = withContext(Dispatchers.IO) {
         val url = cs("/sync").toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("timeout", timeoutMs.toString())
@@ -219,14 +248,14 @@ class MatrixApi(
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (cont.isCancelled) return
-                cont.resumeWithException(MatrixException.local("网络错误：${e.message ?: "无法连接服务器"}"))
+                cont.resumeWithException(networkFailure(e))
             }
 
             override fun onResponse(call: Call, response: Response) {
                 val raw = try {
                     response.use { Raw(it.code, it.body?.bytes() ?: ByteArray(0)) }
                 } catch (e: IOException) {
-                    if (!cont.isCancelled) cont.resumeWithException(MatrixException.local("网络错误：${e.message ?: "读取响应失败"}"))
+                    if (!cont.isCancelled) cont.resumeWithException(networkFailure(e))
                     return
                 }
                 if (cont.isActive) cont.resume(raw)
@@ -332,9 +361,25 @@ class MatrixApi(
             put("preset", "trusted_private_chat")
             putJsonArray("invite") { add(kotlinx.serialization.json.JsonPrimitive(userId)) }
         }.toString()
+        createRoom(body)
+    }
+
+    suspend fun createGroup(name: String, invitees: List<String>): String = withContext(Dispatchers.IO) {
+        createRoom(buildJsonObject {
+            put("name", name)
+            put("preset", "private_chat")
+            put("visibility", "private")
+            put("is_direct", false)
+            putJsonArray("invite") {
+                invitees.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+            }
+        }.toString())
+    }
+
+    private fun createRoom(body: String): String {
         val raw = send("POST", cs("/createRoom"), jsonBody = body)
         if (raw.code !in 200..299) throw errorFrom(raw)
-        Json.parseToJsonElement(String(raw.bytes)).jsonObject.str("room_id")
+        return Json.parseToJsonElement(String(raw.bytes)).jsonObject.str("room_id")
             ?: throw MatrixException("M_BAD_JSON", raw.code, "服务器未返回 room_id")
     }
 

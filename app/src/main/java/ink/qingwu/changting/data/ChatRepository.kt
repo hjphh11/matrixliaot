@@ -5,11 +5,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.PowerManager
 import android.util.Log
-import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import ink.qingwu.changting.push.PushController
 import ink.qingwu.changting.push.PushNotifier
+import java.io.File
+import java.util.Random
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
@@ -35,8 +39,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.unifiedpush.android.connector.UnifiedPush
-import java.io.File
-import java.util.Random
 
 /**
  * 长亭的业务层：登录/退出、sync 长轮询、把 Matrix 事件落进本地 SQLite、以及聊天里会用到的一切动作。
@@ -47,6 +49,14 @@ class ChatRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("changting", Context.MODE_PRIVATE)
     private val db = ChatDb(appContext)
+    @Volatile private var media: MediaCache? = null
+
+    private fun startMediaCache() {
+        val id = prefs.getString("media_id", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("media_id", it).apply()
+        }
+        media = MediaCache(File(appContext.cacheDir, "media/$id"))
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -114,6 +124,7 @@ class ChatRepository(context: Context) {
         mApi.onSessionUpdated = { updated -> saveSession(updated) }
         db.setSelf(s.userId)
         api = mApi
+        startMediaCache()
         session.value = s
         loadDirectMap()
         loadRoomsFromDb()
@@ -128,9 +139,9 @@ class ChatRepository(context: Context) {
                 val (dn, av) = mApi.getProfile(s.userId)
                 if (dn != null || av != null) {
                     val cur = session.value ?: return@launch
-                    if (cur.userId != s.userId) return@launch
+                    if (api !== mApi || cur.userId != s.userId || cur.avatarUrl != s.avatarUrl) return@launch
                     val updated = cur.copy(displayName = dn ?: cur.displayName, avatarUrl = av ?: cur.avatarUrl)
-                    session.value = updated
+                    mApi.session = updated
                     saveSession(updated)
                 }
             }
@@ -177,6 +188,7 @@ class ChatRepository(context: Context) {
             prefs.edit().remove("sync_since_${full.userId}").apply()
             directMap = HashMap()
             api = newApi
+            startMediaCache()
             messages.value = emptyMap()
             typing.value = emptyMap()
             roomMembers.value = emptyMap()
@@ -184,6 +196,10 @@ class ChatRepository(context: Context) {
             contacts.value = emptyList()
             directory.value = DirectoryState()
             session.value = full
+            // Cache the profile even if the user never opens the settings tab.
+            if (full.avatarUrl != null) scope.launch {
+                if (api === newApi) loadImage(full.avatarUrl, 160, MediaKind.AVATAR)
+            }
             loginProgress.value = ""
             syncState.value = SyncState()
             startSync()
@@ -211,6 +227,16 @@ class ChatRepository(context: Context) {
         val old = api
         val oldSession = session.value
         api = null
+        val previous = media
+        media = null
+        prefs.edit().remove("media_id").apply()
+        val pending = appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("pending_") && file.name.endsWith(".img")
+        }
+        scope.launch {
+            previous?.dispose()
+            pending?.forEach { it.delete() }
+        }
         activeRoomId = null
         if (old != null) scope.launch { runCatching { old.logout() } }
         if (oldSession != null) prefs.edit().remove("sync_since_${oldSession.userId}").apply()
@@ -259,10 +285,6 @@ class ChatRepository(context: Context) {
         val ok = st != null && st.connected && st.lastSyncAt >= startedAt && st.error == null
         Log.i(TAG, "pull refresh finished: ok=$ok in ${System.currentTimeMillis() - startedAt}ms")
         return ok
-    }
-
-    fun clearActionMessage() {
-        actionMessage.value = null
     }
 
     // ------------------------------------------------------------------ 消息通知（本机直出 + UnifiedPush）
@@ -664,10 +686,23 @@ class ChatRepository(context: Context) {
                 Log.w(TAG, "state event failed in $roomId: ${e.message}")
             }
         }
-        val timeline = obj.obj("timeline")?.arr("events")
+        val batch = obj.obj("timeline")
+        val timeline = batch?.arr("events")
+        batch?.str("prev_batch")?.takeIf { it.isNotBlank() }?.let { token ->
+            val key = "older:$roomId"
+            // A limited incremental sync can introduce a gap in an already cached timeline.
+            if (db.getMeta(key) == null || (!initial && batch.bool("limited") == true)) {
+                db.putMeta(key, token)
+            }
+        }
+        // A full resync can replay the timeline that was just cleared locally.
+        val cleared = if (initial) db.getMeta("cleared:$roomId")?.toLongOrNull() else null
         timeline?.forEach { el ->
             try {
-                applyTimelineEvent(roomId, el.jsonObject, initial, selfUserId)
+                val event = el.jsonObject
+                if (cleared != null && (event.long("origin_server_ts") ?: Long.MAX_VALUE) <= cleared &&
+                    event.str("type") in setOf("m.room.message", "m.room.encrypted", "m.sticker", "m.reaction")) return@forEach
+                applyTimelineEvent(roomId, event, initial, selfUserId)
             } catch (e: Exception) {
                 Log.w(TAG, "timeline event failed in $roomId: ${e.message}")
             }
@@ -795,7 +830,7 @@ class ChatRepository(context: Context) {
         }
     }
 
-    private fun applyTimelineEvent(roomId: String, ev: JsonObject, initial: Boolean, selfUserId: String) {
+    private fun applyTimelineEvent(roomId: String, ev: JsonObject, initial: Boolean, selfUserId: String, historical: Boolean = false) {
         val type = ev.str("type") ?: return
         val eventId = ev.str("event_id") ?: return
         val sender = ev.str("sender") ?: ""
@@ -803,7 +838,7 @@ class ChatRepository(context: Context) {
         val content = ev.obj("content") ?: JsonObject(emptyMap())
 
         // 本设备发出的消息：先清掉本地回声（~local:txn），真实事件随后写入
-        ev.obj("unsigned")?.str("transaction_id")?.let { txn -> db.deleteLocalEcho(txn) }
+        if (!historical) ev.obj("unsigned")?.str("transaction_id")?.let { txn -> db.deleteLocalEcho(txn) }
 
         when (type) {
             "m.room.member" -> handleMemberEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId)
@@ -823,7 +858,7 @@ class ChatRepository(context: Context) {
             "m.room.canonical_alias" -> db.setAlias(roomId, content.str("alias"))
             "m.room.encryption" -> db.setEncrypted(roomId)
             "m.room.create" -> if (content.str("type") == "m.space") db.setSpace(roomId)
-            "m.room.message" -> handleMessageEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId)
+            "m.room.message" -> handleMessageEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId, historical)
             "m.sticker" -> {
                 val body = content.str("body") ?: "动画表情"
                 val msg = Message(
@@ -831,7 +866,7 @@ class ChatRepository(context: Context) {
                     mediaUrl = content.str("url"), filename = body, status = "sent"
                 )
                 db.upsertMessage(msg)
-                updatePreview(roomId, ts, "[动画表情]", sender, eventId)
+                if (!historical) updatePreview(roomId, ts, "[动画表情]", sender, eventId)
                 if (!initial && sender != selfUserId) {
                     pendingNotices.add(IncomingNotice(roomId, sender, "[动画表情]", ts, eventId))
                 }
@@ -839,7 +874,7 @@ class ChatRepository(context: Context) {
             "m.room.encrypted" -> {
                 val msg = Message(eventId, roomId, sender, db.memberName(roomId, sender), ts, "encrypted", "🔒 加密消息", status = "sent")
                 db.upsertMessage(msg)
-                updatePreview(roomId, ts, "[加密消息]", sender, eventId)
+                if (!historical) updatePreview(roomId, ts, "[加密消息]", sender, eventId)
                 if (!initial && sender != selfUserId) {
                     pendingNotices.add(IncomingNotice(roomId, sender, "[加密消息]", ts, eventId))
                 }
@@ -859,7 +894,7 @@ class ChatRepository(context: Context) {
             }
             "m.room.redaction" -> {
                 val target = ev.str("redacts") ?: content.str("redacts")
-                if (target != null) {
+                if (target != null && db.getMessage(target)?.roomId == roomId) {
                     db.redactMessage(target)
                     if (db.getRoom(roomId)?.lastEventId == target) db.updateRoomLastBody(roomId, "撤回了一条消息")
                 }
@@ -908,7 +943,7 @@ class ChatRepository(context: Context) {
         updatePreview(roomId, ts, text, sender, eventId)
     }
 
-    private fun handleMessageEvent(roomId: String, ev: JsonObject, content: JsonObject, eventId: String, sender: String, ts: Long, initial: Boolean, selfUserId: String) {
+    private fun handleMessageEvent(roomId: String, ev: JsonObject, content: JsonObject, eventId: String, sender: String, ts: Long, initial: Boolean, selfUserId: String, historical: Boolean) {
         val relates = content.obj("m.relates_to")
         val relType = relates?.str("rel_type")
         if (relType == "m.replace") {
@@ -916,7 +951,9 @@ class ChatRepository(context: Context) {
             val newContent = content.obj("m.new_content") ?: return
             val body = newContent.str("body") ?: return
             val kind = kindOf(newContent.str("msgtype") ?: "m.text")
-            if (db.getMessage(target) == null) return
+            val original = db.getMessage(target) ?: return
+            if (original.roomId != roomId || original.sender != sender || original.redacted) return
+            if (historical && original.edited) return
             db.updateMessageContent(target, body, kind, edited = true)
             if (db.getRoom(roomId)?.lastEventId == target) {
                 db.updateRoomLastBody(roomId, previewFor(kind, body, null))
@@ -937,6 +974,7 @@ class ChatRepository(context: Context) {
             status = "sent", txnId = ev.obj("unsigned")?.str("transaction_id")
         )
         db.upsertMessage(message)
+        if (historical) return
         val preview = previewFor(kind, body, filename)
         updatePreview(roomId, ts, preview, sender, eventId)
         // 增量同步里别人的新消息 → 攒起来，本轮同步结束后统一提醒
@@ -985,18 +1023,22 @@ class ChatRepository(context: Context) {
 
     private fun refreshFromDb() {
         val self = session.value?.userId ?: return
-        val list = db.listRooms()
+        // Existing DMs may be marked only in the account's m.direct event.
+        val directIds = directMap.values.flatten().toSet()
+        val list = db.listRooms().map { room ->
+            if (!room.isDirect && room.roomId in directIds) room.copy(isDirect = true) else room
+        }
         rooms.value = list
-        val existingIds = list.map { it.roomId }.toSet()
+        val existingIds = list.filter { it.membership == "join" }.map { it.roomId }.toSet()
         contacts.value = db.listContacts(self).map { c ->
             val candidates = directMap[c.userId]
-            c.copy(directRoomId = candidates?.lastOrNull { it in existingIds } ?: candidates?.lastOrNull())
+            c.copy(directRoomId = candidates?.lastOrNull { it in existingIds })
         }
-        val loaded = messages.value.keys
-        if (loaded.isNotEmpty()) {
-            val newMap = HashMap<String, List<Message>>()
-            for (rid in loaded) newMap[rid] = db.listMessages(rid)
-            messages.value = newMap
+        // Unopened conversations stay in SQLite, keeping the live window bounded.
+        val active = activeRoomId
+        if (active != null) {
+            val recent = db.listMessages(active)
+            if (activeRoomId == active) messages.value = mapOf(active to recent)
         }
     }
 
@@ -1016,9 +1058,36 @@ class ChatRepository(context: Context) {
 
     fun openRoom(roomId: String) {
         activeRoomId = roomId
+        db.removeMeta("hidden:$roomId")
+        markRoomRead(roomId)
+    }
+
+    fun setPinned(roomId: String, pinned: Boolean) {
+        if (pinned) db.putMeta("pinned:$roomId", "1") else db.removeMeta("pinned:$roomId")
+        refreshFromDb()
+    }
+
+    fun hideRoom(roomId: String, clearHistory: Boolean = false) {
+        db.transaction {
+            if (clearHistory) {
+                db.putMeta("cleared:$roomId", (db.getRoom(roomId)?.lastTs ?: 0L).toString())
+                db.clearRoomHistory(roomId)
+            }
+            db.putMeta("hidden:$roomId", "1")
+        }
+        notifier.clearRoom(roomId)
+        if (clearHistory) messages.update { it - roomId }
+        refreshFromDb()
+    }
+
+    fun markRoomUnread(roomId: String) {
+        db.putMeta("unread:$roomId", "1")
+        refreshFromDb()
+    }
+
+    fun markRoomRead(roomId: String) {
         notifier.clearRoom(roomId)
         db.markRead(roomId)
-        messages.update { it + (roomId to db.listMessages(roomId)) }
         refreshFromDb()
         val last = db.getRoom(roomId)?.lastEventId
         if (last != null && !last.startsWith("~local:")) {
@@ -1079,6 +1148,7 @@ class ChatRepository(context: Context) {
     }
 
     fun sendImage(roomId: String, uri: Uri) {
+        val cache = media
         val s = session.value ?: return
         val mApi = api ?: return
         val txn = newTxnId()
@@ -1114,6 +1184,7 @@ class ChatRepository(context: Context) {
                 refreshFromDb()
 
                 val mxc = mApi.uploadMedia(bytes, name, mime)
+                cache?.saveUpload(mxc, bytes)
                 db.updateLocalMedia(localId, mxc)
                 refreshFromDb()
                 val content = buildJsonObject {
@@ -1130,6 +1201,7 @@ class ChatRepository(context: Context) {
                 }
                 val eventId = mApi.sendMessage(roomId, txn, content)
                 db.confirmLocalEcho(localId, eventId)
+                localFile.delete()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1151,6 +1223,7 @@ class ChatRepository(context: Context) {
 
     /** 失败重试：文字直接重发；图片若已上传过就复用 mxc，否则重传本地文件。 */
     fun retryMessage(roomId: String, eventId: String) {
+        val cache = media
         val m = db.getMessage(eventId) ?: return
         if (m.status != "failed") return
         val mApi = api ?: return
@@ -1169,6 +1242,7 @@ class ChatRepository(context: Context) {
                         if (mxc == null || !mxc.startsWith("mxc://")) {
                             val bytes = readLocalBytes(mxc) ?: throw MatrixException.local("本地图片已失效")
                             mxc = mApi.uploadMedia(bytes, m.filename ?: "photo.jpg", m.mime ?: "image/jpeg")
+                            cache?.saveUpload(mxc, bytes)
                             db.updateLocalMedia(eventId, mxc)
                         }
                         buildJsonObject {
@@ -1188,6 +1262,7 @@ class ChatRepository(context: Context) {
                 }
                 val realId = mApi.sendMessage(roomId, txn, content)
                 db.confirmLocalEcho(eventId, realId)
+                if (m.kind == "image") File(appContext.cacheDir, "pending_${txn}.img").delete()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1219,7 +1294,8 @@ class ChatRepository(context: Context) {
             else -> null
         } ?: return null
         val f = File(path)
-        return if (f.exists()) f.readBytes() else null
+        return if (f.parentFile == appContext.cacheDir && f.name.startsWith("pending_") &&
+            f.name.endsWith(".img") && f.isFile) f.readBytes() else null
     }
 
     // ------------------------------------------------------------------ 邀请 / 加入 / 退出 / 公开房间 / 私聊
@@ -1238,7 +1314,7 @@ class ChatRepository(context: Context) {
 
     suspend fun declineInvite(roomId: String): Result<Unit> = runCatching {
         val mApi = api ?: throw MatrixException.local("未登录")
-        runCatching { mApi.leaveRoom(roomId) }
+        mApi.leaveRoom(roomId)
         db.deleteRoom(roomId)
         notifier.clearRoom(roomId)
         refreshFromDb()
@@ -1281,6 +1357,7 @@ class ChatRepository(context: Context) {
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
+            if (api === mApi) directory.value = cur.copy(loading = false, loadingMore = false)
             throw e
         } catch (e: Exception) {
             directory.value = if (loadMore) cur.copy(loadingMore = false, error = e.message)
@@ -1294,15 +1371,36 @@ class ChatRepository(context: Context) {
         val id = mApi.joinRoom(roomId)
         db.ensureRoom(id)
         db.setMembership(id, "join")
+        directory.value.rooms.firstOrNull { it.roomId == id }?.name?.takeIf { it.isNotBlank() }?.let {
+            if (db.getRoom(id)?.name.isNullOrBlank()) db.updateExplicitName(id, it)
+        }
         notifier.clearRoom(id)
         refreshFromDb()
+        id
+    }
+
+    suspend fun createGroup(name: String, invitees: List<String>): Result<String> = runCatching {
+        val client = api ?: throw MatrixException.local("未登录")
+        val title = name.trim()
+        if (title.isEmpty()) throw MatrixException.local("请输入房间名称")
+        val users = invitees.distinct().filterNot { it == session.value?.userId }
+        val id = client.createGroup(title, users)
+        if (client !== api) throw CancellationException()
+        db.transaction {
+            db.ensureRoom(id)
+            db.setMembership(id, "join")
+            db.updateExplicitName(id, title)
+            if (db.getRoom(id)?.lastTs == 0L) db.updateRoomLast(id, System.currentTimeMillis(), "", null, null)
+        }
+        refreshFromDb()
+        requestSyncNow()
         id
     }
 
     suspend fun openDirect(userId: String): Result<String> = runCatching {
         val s = session.value ?: throw MatrixException.local("未登录")
         if (userId == s.userId) throw MatrixException.local("不能和自己私聊")
-        val existing = directMap[userId]?.lastOrNull { rid -> rooms.value.any { it.roomId == rid } }
+        val existing = directMap[userId]?.lastOrNull { rid -> rooms.value.any { it.roomId == rid && it.membership == "join" } }
         if (existing != null) return@runCatching existing
         val mApi = api ?: throw MatrixException.local("未登录")
         val roomId = mApi.createDirectRoom(userId)
@@ -1330,31 +1428,150 @@ class ChatRepository(context: Context) {
         list
     }
 
-    // ------------------------------------------------------------------ 图片加载（带鉴权）
+    // ------------------------------------------------------------------ 服务端历史记录
 
-    private val imageCache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    private val historyLock = Mutex()
+
+    suspend fun hasOlderMessages(roomId: String) = withContext(Dispatchers.IO) {
+        db.getMeta("older:$roomId") != ""
     }
 
-    suspend fun loadImage(url: String?, thumbPx: Int? = null): ImageBitmap? {
+    // A missing token is valid for rooms cached by versions predating server pagination.
+    // An empty token is our persistent end marker. Never advance it without the corresponding rows.
+    suspend fun backfillRoom(roomId: String, onPage: (Int) -> Unit) {
+        val seen = hashSetOf<String>()
+        var count = 0
+        while (true) {
+            val next = loadOlderMessages(roomId, seen)
+            onPage(++count)
+            if (!next) return
+            delay(200)
+        }
+    }
+
+    suspend fun loadOlderMessages(roomId: String, seen: MutableSet<String>? = null): Boolean = withContext(Dispatchers.IO) {
+        val client = api ?: throw MatrixException.local("请重新登录")
+        val me = session.value?.userId ?: throw MatrixException.local("请重新登录")
+        historyLock.withLock {
+            val key = "older:$roomId"
+            val from = db.getMeta(key)
+            if (from == "") return@withLock false
+            if (from != null && seen?.add(from) == false) throw MatrixException.local("历史分页重复，请稍后重试")
+            val page = try {
+                client.olderMessages(roomId, from)
+            } catch (e: MatrixException) {
+                if (e.httpStatus == 403) throw MatrixException.local("没有权限读取此聊天的历史消息")
+                if (e.httpStatus != 429 || e.retryAfterMs == null) throw e
+                delay(e.retryAfterMs.coerceAtLeast(500))
+                client.olderMessages(roomId, from)
+            }
+            val events = page.arr("chunk") ?: throw MatrixException.local("服务器未返回历史消息列表")
+            val next = page.str("end").orEmpty()
+            if (next.isNotEmpty() && next == from) throw MatrixException.local("服务器未推进历史记录，请稍后重试")
+            db.transaction {
+                if (api !== client || db.getRoom(roomId)?.membership != "join") {
+                    throw CancellationException("已离开会话")
+                }
+                if (db.getMeta(key) != from) throw MatrixException.local("同步进度已更新，请重试")
+                for (event in events) {
+                    applyHistoryEvent(roomId, event as? JsonObject ?: continue, me)
+                }
+                db.putMeta(key, next)
+            }
+            if (api === client && activeRoomId == roomId) refreshFromDb()
+            next.isNotEmpty()
+        }
+    }
+
+    private fun applyHistoryEvent(roomId: String, event: JsonObject, me: String) {
+        val id = event.str("event_id") ?: return
+        val type = event.str("type") ?: return
+        if (event.str("room_id")?.let { it != roomId } == true) return
+        val content = event.obj("content") ?: return
+        val prefix = "history:${roomId.length}:$roomId:"
+        val relation = content.obj("m.relates_to")
+        // /messages returns newest first. A redaction or edit can precede its target by many pages.
+        if (type == "m.room.redaction") {
+            val target = event.str("redacts") ?: content.str("redacts") ?: return
+            val original = db.getMessage(target)
+            if (original == null) db.putMeta(prefix + target, "redacted")
+            else if (original.roomId == roomId) db.redactMessage(target)
+            return
+        }
+        if (type == "m.room.message" && relation?.str("rel_type") == "m.replace") {
+            val target = relation.str("event_id") ?: return
+            if (db.getMessage(target) == null) {
+                if (db.getMeta(prefix + target) == null) db.putMeta(prefix + target, event.toString())
+            } else applyTimelineEvent(roomId, event, true, me, historical = true)
+            return
+        }
+        if (type !in setOf("m.room.message", "m.sticker", "m.room.encrypted", "m.reaction")) return
+        val existing = db.getMessage(id)
+        if (existing != null && existing.roomId != roomId) return
+        val pending = db.getMeta(prefix + id)
+        if (existing == null) applyTimelineEvent(roomId, event, true, me, historical = true)
+        if (pending == "redacted" || event.obj("unsigned")?.obj("redacted_because") != null) {
+            db.redactMessage(id)
+        } else if (pending != null) {
+            applyTimelineEvent(roomId, Json.parseToJsonElement(pending).jsonObject, true, me, historical = true)
+        }
+        if (pending != null) db.removeMeta(prefix + id)
+    }
+
+    suspend fun updateAvatar(jpeg: ByteArray) = withContext(Dispatchers.IO) {
+        val client = api ?: throw MatrixException.local("请重新登录")
+        val user = session.value?.userId ?: throw MatrixException.local("请重新登录")
+        val cache = media
+        val uri = client.uploadMedia(jpeg, "avatar.jpg", "image/jpeg")
+        if (api !== client) return@withContext
+        client.setAvatar(user, uri)
+        val current = session.value ?: return@withContext
+        if (api !== client || current.userId != user) return@withContext
+        cache?.saveUpload(uri, jpeg, MediaKind.AVATAR)
+        val updated = current.copy(avatarUrl = uri)
+        client.session = updated
+        saveSession(updated)
+    }
+
+    suspend fun localHistory(roomId: String, limit: Int): List<Message> =
+        withContext(Dispatchers.IO) { db.listMessages(roomId, limit) }
+
+    // ------------------------------------------------------------------ 本地存储和媒体
+
+    suspend fun storageUsage(): StorageUsage = withContext(Dispatchers.IO) {
+        val cache = media
+        val path = appContext.getDatabasePath(db.databaseName).path
+        val count = db.messageCount()
+        StorageUsage(
+            listOf("", "-wal", "-journal").sumOf { File(path + it).length() },
+            count, cache?.size(MediaKind.AVATAR) ?: 0L, cache?.size(MediaKind.IMAGE) ?: 0L
+        )
+    }
+
+    suspend fun clearMedia(kind: MediaKind): Boolean = withContext(Dispatchers.IO) {
+        media?.clear(kind) == true
+    }
+
+    suspend fun loadImage(url: String?, thumbPx: Int? = null, kind: MediaKind = MediaKind.IMAGE): ImageBitmap? {
         if (url.isNullOrBlank()) return null
-        val key = "$url|${thumbPx ?: 0}"
-        imageCache.get(key)?.let { return it }
-        val bitmap: ImageBitmap? = withContext(Dispatchers.IO) {
+        val cache = media ?: return null
+        val client = api ?: return null
+        return withContext(Dispatchers.IO) {
+            val maxDim = if (thumbPx != null) 360 else 1440
             try {
-                val bytes: ByteArray? = when {
-                    url.startsWith("file://") -> File(Uri.parse(url).path ?: return@withContext null).takeIf { it.exists() }?.readBytes()
-                    url.startsWith("mxc://") -> api?.downloadMedia(url, thumbPx)
+                when {
+                    url.startsWith("file://") -> readLocalBytes(url)?.let { decodeImage(it, maxDim) }
+                    url.startsWith("mxc://") -> cache.load(url, kind, thumbPx,
+                        fetch = { client.downloadMedia(url, thumbPx) },
+                        decode = { decodeImage(it, maxDim) })
                     else -> null
                 }
-                if (bytes == null || bytes.isEmpty()) return@withContext null
-                decodeImage(bytes, maxDim = if (thumbPx != null) 360 else 1440)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 null
             }
         }
-        if (bitmap != null) imageCache.put(key, bitmap)
-        return bitmap
     }
 
     private fun decodeImage(bytes: ByteArray, maxDim: Int): ImageBitmap? {

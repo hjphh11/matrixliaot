@@ -16,10 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 import urllib.request
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8008
 SERVER = "10.0.2.2"
-BASE = sys.argv[2] if len(sys.argv) > 2 else f"http://{SERVER}:{PORT}"
-LEGACY = len(sys.argv) > 3 and sys.argv[3] == "legacy"  # 模拟只支持 r0.x + 旧媒体接口的老服务器
+BASE = f"http://{SERVER}:8008"
+LEGACY = False
 SELF = f"@haojiu:{SERVER}"
 TOKEN = "mock_access_token"
 REFRESH = "mock_refresh_token"
@@ -48,8 +47,8 @@ MEDIA = {
 }
 MEDIA_COUNTER = [0]
 EVENT_COUNTER = [int(time.time() * 1000) % 1000000 * 100]
+SYNC_REPLIES = {}  # A canceled long poll must not consume the response for its cursor.
 PENDING = []          # 下一轮 sync 要下发的 join 房间
-JOINED_EXTRA = set()  # 通过 join 加入的房间
 PUSHERS = []          # /pushers/set 注册的推送器（app_id / pushkey / data.url=Matrix 推送网关）
 
 
@@ -142,6 +141,14 @@ def build_initial_sync():
            {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$lobby_m5", "key": "👍"}}, now - 35 * minute),
     ]
 
+    # Optional older timeline for verifying local paging across the 300-event boundary.
+    history_count = min(3000, max(0, int(os.environ.get("MOCK_HISTORY_COUNT", "0"))))
+    lobby_timeline[:0] = [
+        ev(f"$archive_{i}", "m.room.message", f"@lin:{SERVER}",
+           {"msgtype": "m.text", "body": f"本机历史记录 {i + 1}"}, now - 4 * hour + i * 1000)
+        for i in range(history_count)
+    ]
+
     dm_state = [
         ev("$dm_create", "m.room.create", f"@lin:{SERVER}", {"creator": f"@lin:{SERVER}", "room_version": "10", "is_direct": True}, now - 2 * day, state_key=""),
         member(f"@lin:{SERVER}", "听雨", "join", now - 2 * day),
@@ -188,6 +195,21 @@ def build_initial_sync():
 
 
 INITIAL = build_initial_sync()
+LOBBY = INITIAL["rooms"]["join"][f"!lobby:{SERVER}"]
+PROFILE = {"displayname": "九"}
+ARCHIVE = [
+    ev(f"$older_{i}", "m.room.message", f"@lin:{SERVER}",
+       {"msgtype": "m.text", "body": f"服务器历史消息 {i + 1}"},
+       int(time.time() * 1000) - 86400000 + i * 60000)
+    for i in range(15)
+]
+
+
+def publish_room(room_id, payload):
+    with LOCK:
+        INITIAL["rooms"]["invite"].pop(room_id, None)
+        INITIAL["rooms"]["join"][room_id] = payload
+        PENDING.append((room_id, payload))
 
 
 def initial_events(room_id):
@@ -327,15 +349,16 @@ class Handler(BaseHTTPRequestHandler):
             timeout_ms = int((q.get("timeout") or ["0"])[0] or 0)
             if since is None:
                 with LOCK:
+                    SYNC_REPLIES.clear()
                     snapshot = json.loads(json.dumps(INITIAL))
                 return self._json(200, snapshot)
-            if since == "s1":
+            if since == "s1" and f"!lobby:{SERVER}" in INITIAL["rooms"]["join"]:
                 # 先来一个「正在输入」
                 return self._json(200, {
                     "next_batch": "s2",
                     "rooms": {"join": {f"!lobby:{SERVER}": {
                         "ephemeral": {"events": [{"type": "m.typing", "content": {"user_ids": [f"@lin:{SERVER}"]}}]}}}}})
-            if since == "s2":
+            if since == "s2" and f"!lobby:{SERVER}" in INITIAL["rooms"]["join"]:
                 time.sleep(1.2)
                 with LOCK:
                     EVENT_COUNTER[0] += 1
@@ -351,12 +374,18 @@ class Handler(BaseHTTPRequestHandler):
             # 每 50ms 检查一次 PENDING，注入后约 50ms 内就能下发（旧版是 sleep 2s 再返回，最多白等 2s）。
             def take_pending():
                 with LOCK:
+                    if since in SYNC_REPLIES:
+                        return SYNC_REPLIES[since]
                     if not PENDING:
                         return None, None
                     rooms_ = {rid: payload for rid, payload in PENDING}
                     PENDING.clear()
                     EVENT_COUNTER[0] += 1
-                    return rooms_, f"sx{EVENT_COUNTER[0]}"
+                    reply = (rooms_, f"sx{EVENT_COUNTER[0]}")
+                    SYNC_REPLIES[since] = reply
+                    if len(SYNC_REPLIES) > 32:
+                        SYNC_REPLIES.pop(next(iter(SYNC_REPLIES)))
+                    return reply
 
             rooms, nb = take_pending()
             if rooms is None and timeout_ms > 0:
@@ -412,12 +441,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._body()
             target = path.split("/join/", 1)[1]
-            mapping = {f"#changting:{SERVER}": f"!lobby:{SERVER}", f"#teahouse:{SERVER}": f"!teahouse:{SERVER}"}
+            mapping = {f"#changting:{SERVER}": f"!lobby:{SERVER}", f"#teahouse:{SERVER}": f"!teahouse:{SERVER}", f"#photo:{SERVER}": f"!photo:{SERVER}"}
             room_id = mapping.get(target, target)
-            if room_id == f"!invite:{SERVER}" and room_id not in JOINED_EXTRA:
-                JOINED_EXTRA.add(room_id)
+            if room_id == f"!lobby:{SERVER}" and room_id not in INITIAL["rooms"]["join"]:
+                publish_room(room_id, LOBBY)
+            if room_id == f"!invite:{SERVER}" and room_id not in INITIAL["rooms"]["join"]:
                 now = int(time.time() * 1000)
-                PENDING.append((room_id, {
+                publish_room(room_id, {
                     "state": {"events": [
                         ev("$inv_create", "m.room.create", f"@qingwu:{SERVER}", {"room_version": "10"}, now - 3600_000, state_key=""),
                         ev("$inv_name", "m.room.name", f"@qingwu:{SERVER}", {"name": "前端小分队"}, now - 3600_000, state_key=""),
@@ -432,40 +462,76 @@ class Handler(BaseHTTPRequestHandler):
                     "ephemeral": {"events": []},
                     "summary": {"m.joined_member_count": 3},
                     "unread_notifications": {"notification_count": 1, "highlight_count": 0},
-                }))
-            if room_id == f"!teahouse:{SERVER}" and room_id not in JOINED_EXTRA:
-                JOINED_EXTRA.add(room_id)
+                })
+            if room_id in (f"!teahouse:{SERVER}", f"!photo:{SERVER}") and room_id not in INITIAL["rooms"]["join"]:
+                photo = room_id == f"!photo:{SERVER}"
+                prefix = "$photo" if photo else "$tea"
                 now = int(time.time() * 1000)
-                PENDING.append((room_id, {
+                publish_room(room_id, {
                     "state": {"events": [
-                        ev("$tea_create", "m.room.create", f"@qingwu:{SERVER}", {"room_version": "10"}, now - 5 * 86400_000, state_key=""),
-                        ev("$tea_name", "m.room.name", f"@qingwu:{SERVER}", {"name": "清吾茶室"}, now - 5 * 86400_000, state_key=""),
-                        ev("$tea_topic", "m.room.topic", f"@qingwu:{SERVER}", {"topic": "喝茶、聊天、听雨"}, now - 5 * 86400_000, state_key=""),
+                        ev(prefix + "_create", "m.room.create", f"@qingwu:{SERVER}", {"room_version": "10"}, now - 5 * 86400_000, state_key=""),
+                        ev(prefix + "_name", "m.room.name", f"@qingwu:{SERVER}", {"name": "胶片与相机" if photo else "清吾茶室"}, now - 5 * 86400_000, state_key=""),
+                        ev(prefix + "_topic", "m.room.topic", f"@qingwu:{SERVER}", {"topic": "晒晒最近拍的照片" if photo else "喝茶、聊天、听雨"}, now - 5 * 86400_000, state_key=""),
                         member(f"@qingwu:{SERVER}", "清吾", "join", now - 5 * 86400_000),
                         member(f"@lin:{SERVER}", "听雨", "join", now - 4 * 86400_000),
                         member(SELF, "九", "join", now),
                     ]},
                     "timeline": {"events": [
-                        ev("$tea_m1", "m.room.message", f"@qingwu:{SERVER}", {"msgtype": "m.text", "body": "新朋友进来了，欢迎。"}, now - 30_000),
+                        ev(prefix + "_m1", "m.room.message", f"@qingwu:{SERVER}", {"msgtype": "m.text", "body": "新朋友进来了，欢迎。"}, now - 30_000),
                     ], "limited": False},
                     "ephemeral": {"events": []},
                     "summary": {"m.joined_member_count": 3},
                     "unread_notifications": {"notification_count": 1, "highlight_count": 0},
-                }))
+                })
+            if room_id not in INITIAL["rooms"]["join"]:
+                return self._err(404, "M_NOT_FOUND", "Unknown room")
             return self._json(200, {"room_id": room_id})
         if path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/leave") and method == "POST":
             if not self._authed():
                 return
             self._body()
+            room_id = path.split("/rooms/")[1].split("/")[0]
+            with LOCK:
+                INITIAL["rooms"]["join"].pop(room_id, None)
+                INITIAL["rooms"]["invite"].pop(room_id, None)
+                PENDING[:] = [entry for entry in PENDING if entry[0] != room_id]
             return self._json(200, {})
         if path == "/_matrix/client/v3/createRoom" and method == "POST":
             if not self._authed():
                 return
             b = self._json_body()
+            if not b.get("is_direct"):
+                name = (b.get("name") or "").strip()
+                users = b.get("invite", [])
+                if not name or not isinstance(users, list) or any(
+                    not isinstance(u, str) or not u.startswith("@") or ":" not in u or u == SELF
+                    for u in users
+                ):
+                    return self._err(400, "M_INVALID_PARAM", "Invalid room name or invite")
+                room_id = f"!group_{time.time_ns()}:{SERVER}"
+                now = int(time.time() * 1000)
+                state = [
+                    ev(f"${room_id}_create", "m.room.create", SELF, {"creator": SELF}, now, state_key=""),
+                    ev(f"${room_id}_name", "m.room.name", SELF, {"name": name}, now, state_key=""),
+                    member(SELF, "九", "join", now),
+                ]
+                for user in dict.fromkeys(users):
+                    state.append(ev(f"${room_id}_{user}", "m.room.member", SELF,
+                                    {"membership": "invite"}, now, state_key=user))
+                publish_room(room_id, {
+                    "state": {"events": state},
+                    "timeline": {"events": [], "limited": False},
+                    "summary": {"m.joined_member_count": 1, "m.invited_member_count": len(state) - 3},
+                })
+                return self._json(200, {"room_id": room_id})
             invite = (b.get("invite") or [None])[0]
+            if not invite:
+                return self._err(400, "M_BAD_JSON", "Missing invite")
             room_id = f"!dm_{invite.lstrip('@').split(':')[0] if invite else 'x'}:{SERVER}"
+            with LOCK:
+                INITIAL["account_data"]["events"][0]["content"][invite] = [room_id]
             now = int(time.time() * 1000)
-            PENDING.append((room_id, {
+            publish_room(room_id, {
                 "state": {"events": [
                     ev(f"${room_id}_create", "m.room.create", SELF, {"creator": SELF, "room_version": "10", "is_direct": True}, now, state_key=""),
                     member(SELF, "九", "join", now),
@@ -475,7 +541,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ephemeral": {"events": []},
                 "summary": {"m.joined_member_count": 2},
                 "unread_notifications": {"notification_count": 0, "highlight_count": 0},
-            }))
+            })
             return self._json(200, {"room_id": room_id})
 
         # ---------- 公开房间目录
@@ -484,33 +550,61 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._json(200, {"chunk": [
                 {"room_id": f"!teahouse:{SERVER}", "name": "清吾茶室", "topic": "喝茶、聊天、听雨",
-                 "num_joined_members": 42, "canonical_alias": f"#teahouse:{SERVER}", "avatar_url": None},
+                 "num_joined_members": 3, "canonical_alias": f"#teahouse:{SERVER}", "avatar_url": None},
                 {"room_id": f"!lobby:{SERVER}", "name": "长亭大厅", "topic": "清吾 · 长亭的公共大厅，通过 Matrix 与其他站点互联",
                  "num_joined_members": 3, "canonical_alias": f"#changting:{SERVER}", "avatar_url": f"mxc://{SERVER}/avatar_lobby"},
                 {"room_id": f"!photo:{SERVER}", "name": "胶片与相机", "topic": "晒晒最近拍的照片",
-                 "num_joined_members": 18, "canonical_alias": f"#photo:{SERVER}", "avatar_url": None},
+                 "num_joined_members": 3, "canonical_alias": f"#photo:{SERVER}", "avatar_url": None},
             ], "next_batch": None})
+
+        if path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/messages") and method == "GET":
+            if not self._authed():
+                return
+            room_id = path.split("/rooms/")[1].rsplit("/", 1)[0]
+            if room_id not in INITIAL["rooms"]["join"]:
+                return self._err(403, "M_FORBIDDEN", "Not joined")
+            token = q.get("from", ["p0"])[0]
+            if q.get("dir") != ["b"] or not token.startswith("p") or not token[1:].isdigit():
+                return self._err(400, "M_INVALID_PARAM", "Invalid pagination token")
+            offset = int(token[1:])
+            limit = min(8, max(1, int(q.get("limit", ["8"])[0])))
+            events = ARCHIVE[::-1] if room_id == f"!lobby:{SERVER}" else []
+            chunk = events[offset:offset + limit]
+            page = {"start": token, "chunk": chunk}
+            if offset + len(chunk) < len(events):
+                page["end"] = f"p{offset + len(chunk)}"
+            return self._json(200, page)
 
         # ---------- 成员 / 资料
         if path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/joined_members") and method == "GET":
             if not self._authed():
                 return
             room_id = path.split("/rooms/")[1].split("/")[0]
-            if room_id == f"!lobby:{SERVER}":
+            with LOCK:
+                room = INITIAL["rooms"]["join"].get(room_id)
+                if room is None:
+                    return self._err(404, "M_NOT_FOUND", "Unknown room")
                 joined = {
-                    SELF: {"display_name": "九"},
-                    f"@lin:{SERVER}": {"display_name": "听雨"},
-                    f"@qingwu:{SERVER}": {"display_name": "清吾"},
+                    e["state_key"]: {"display_name": e["content"].get("displayname")}
+                    for e in room["state"]["events"]
+                    if e["type"] == "m.room.member" and e["content"].get("membership") == "join"
                 }
-            elif room_id.startswith("!dm"):
-                joined = {SELF: {"display_name": "九"}, f"@lin:{SERVER}": {"display_name": "听雨"}}
-            elif room_id == f"!teahouse:{SERVER}":
-                joined = {SELF: {"display_name": "九"}, f"@lin:{SERVER}": {"display_name": "听雨"}, f"@qingwu:{SERVER}": {"display_name": "清吾"}}
-            else:
-                joined = {SELF: {"display_name": "九"}}
             return self._json(200, {"joined": joined})
+        if path == f"/_matrix/client/v3/profile/{SELF}/avatar_url" and method == "PUT":
+            if not self._authed():
+                return
+            uri = self._json_body().get("avatar_url", "")
+            if not uri.startswith(f"mxc://{SERVER}/") or uri.split("/")[-1] not in MEDIA:
+                return self._err(400, "M_INVALID_PARAM", "Unknown media")
+            with LOCK:
+                PROFILE["avatar_url"] = uri
+                for room in INITIAL["rooms"]["join"].values():
+                    for event in room["state"]["events"]:
+                        if event.get("state_key") == SELF and event["type"] == "m.room.member":
+                            event["content"]["avatar_url"] = uri
+            return self._json(200, {})
         if path.startswith("/_matrix/client/v3/profile/") and method == "GET":
-            return self._json(200, {"displayname": "九"})
+            return self._json(200, PROFILE)
 
         # ---------- 媒体上传
         if path.endswith("/upload") and method == "POST":
@@ -581,6 +675,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"Mock Matrix homeserver on http://0.0.0.0:{PORT} (emulator: http://{SERVER}:{PORT})")
+    PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8008
+    BASE = sys.argv[2] if len(sys.argv) > 2 else f"http://{SERVER}:{PORT}"
+    LEGACY = len(sys.argv) > 3 and sys.argv[3] == "legacy"
+    bind = "127.0.0.1" if urlparse(BASE).hostname in ("127.0.0.1", "localhost") else "0.0.0.0"
+    srv = ThreadingHTTPServer((bind, PORT), Handler)
+    print(f"Mock Matrix homeserver on http://{bind}:{PORT} (client: {BASE})")
     srv.serve_forever()

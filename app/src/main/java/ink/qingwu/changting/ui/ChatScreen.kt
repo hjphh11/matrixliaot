@@ -9,10 +9,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,12 +43,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +77,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ink.qingwu.changting.data.Message
 import ink.qingwu.changting.util.TimeFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 sealed interface ChatItem {
@@ -113,12 +117,37 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
     val session by repo.session.collectAsStateWithLifecycle()
 
     val room = rooms.firstOrNull { it.roomId == roomId }
-    val msgs = messagesMap[roomId].orEmpty()
+    val recent = messagesMap[roomId].orEmpty()
+    var historyLimit by rememberSaveable(roomId) { mutableIntStateOf(300) }
+    var history by remember(roomId) { mutableStateOf<List<Message>>(emptyList()) }
+    val historyScope = rememberCoroutineScope()
+    var fetching by remember(roomId) { mutableStateOf(false) }
+    var more by remember(roomId) { mutableStateOf(true) }
+    var historyError by remember(roomId) { mutableStateOf<String?>(null) }
+    var loadingHistory by remember(roomId) { mutableStateOf(false) }
+    LaunchedEffect(roomId, recent, historyLimit) {
+        more = repo.hasOlderMessages(roomId)
+        if (recent.size < 300) {
+            history = emptyList()
+        } else {
+            loadingHistory = true
+            try {
+                history = repo.localHistory(roomId, historyLimit + 1)
+            } finally {
+                loadingHistory = false
+            }
+        }
+    }
+    val msgs = remember(recent, history, historyLimit) {
+        // Preserve the visible history while a new live message refreshes the local page.
+        val overlap = history.indexOfFirst { it.eventId == recent.firstOrNull()?.eventId }
+        if (overlap > 0 && recent.size >= 300) (history.take(overlap) + recent).takeLast(historyLimit) else recent
+    }
     val selfId = session?.userId ?: ""
     val typingUsers = (typingMap[roomId] ?: emptyList()).filter { it != selfId }
-    val isGroup = (room?.memberCount ?: 0) > 2 && room?.isDirect != true
+    val isGroup = room?.isDirect == false
     val roomName = room?.name?.takeIf { it.isNotBlank() } ?: "聊天"
-    val title = if (isGroup && (room?.memberCount ?: 0) > 0) "$roomName(${room?.memberCount})" else roomName
+    val title = if (isGroup && (room?.memberCount ?: 0) > 0) "$roomName（${room?.memberCount}）" else roomName
     val subtitle = when {
         typingUsers.isEmpty() -> null
         !isGroup -> "对方正在输入…"
@@ -126,7 +155,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         else -> "${typingUsers.size} 人正在输入…"
     }
 
-    val items = remember(msgs, selfId) { buildChatItems(msgs, selfId) }
+    val items = remember(msgs, selfId) { buildChatItems(msgs, selfId).asReversed() }
     val reactions = remember(msgs) {
         msgs.filter { it.kind == "reaction" && !it.redacted && !it.relatesTo.isNullOrBlank() }
             .groupBy { it.relatesTo!! }
@@ -137,7 +166,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
     }
     val listState = rememberLazyListState()
     var draft by rememberSaveable(roomId) { mutableStateOf("") }
-    var panel by rememberSaveable(roomId) { mutableStateOf(0) } // 0 无 / 1 表情 / 2 更多
+    var panel by rememberSaveable(roomId) { mutableIntStateOf(0) } // 0 无 / 1 表情 / 2 更多
     var previewUrl by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -161,10 +190,17 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
             repo.closeRoom(roomId)
         }
     }
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) listState.scrollToItem(items.lastIndex)
+    var lastSeen by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    val latest = msgs.lastOrNull { it.kind != "reaction" }
+    LaunchedEffect(latest?.eventId) {
+        if (latest != null && latest.eventId != lastSeen) {
+            if (lastSeen == null || latest.sender == selfId || listState.firstVisibleItemIndex <= 1) {
+                listState.scrollToItem(0)
+            }
+            lastSeen = latest.eventId
+        }
     }
-    BackHandler { onBack() }
+    BackHandler { if (panel != 0) panel = 0 else onBack() }
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
@@ -191,15 +227,28 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         } else {
             if (room.encrypted) {
                 Banner(
-                    "此聊天已开启端到端加密：当前版本还不能解密消息（需接入 E2EE 引擎），加密内容会显示为「加密消息」。",
+                    "此聊天已开启端到端加密，当前版本无法解密消息。",
                     WeColors.WarnBg, WeColors.WarnText
                 )
             }
             LazyColumn(
+                // Anchor the newest row above the composer as the keyboard or panels resize it.
+                reverseLayout = true,
+                verticalArrangement = Arrangement.Top,
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
+                if (items.isEmpty() && roomId in messagesMap && !room.encrypted) {
+                    item {
+                        Box(Modifier.fillParentMaxHeight(0.65f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (room.isDirect) "发条消息，和对方打个招呼吧" else "暂时没有消息",
+                                color = WeColors.TextSecondary, fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
                 items(
                     items = items,
                     key = { item ->
@@ -225,6 +274,45 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                                 onRetry = { repo.retryMessage(roomId, m.eventId) },
                                 onImageClick = { previewUrl = it }
                             )
+                        }
+                    }
+                }
+                if (roomId in messagesMap) item(key = "history-control") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val local = history.size > historyLimit
+                        when {
+                            loadingHistory || fetching -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = WeColors.TextHint)
+                            else -> {
+                                historyError?.let { Text(it, fontSize = 12.sp, color = WeColors.ErrorText) }
+                                TextButton(onClick = {
+                                    if (fetching) return@TextButton
+                                    historyError = null
+                                    if (local) {
+                                        historyLimit += 300
+                                    } else {
+                                        fetching = true
+                                        historyScope.launch {
+                                            try {
+                                                more = repo.loadOlderMessages(roomId)
+                                                historyLimit += 100
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                historyError = e.message ?: "无法读取历史消息"
+                                            } finally {
+                                                fetching = false
+                                            }
+                                        }
+                                    }
+                                }) {
+                                    Text(when {
+                                        local -> "查看更早的本机消息"
+                                        historyError != null -> "重试"
+                                        else -> "加载更早的消息"
+                                    })
+                                }
+                            }
                         }
                     }
                 }
@@ -270,14 +358,14 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
 @Composable
 private fun TimeSeparator(ts: Long) {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(TimeFormat.chatTime(ts), fontSize = 11.sp, color = Color(0xFF9E9E9E))
+        Text(TimeFormat.chatTime(ts), fontSize = 12.sp, color = WeColors.TextHint)
     }
 }
 
 @Composable
 private fun SystemLine(text: String) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 12.sp, color = Color(0xFF9E9E9E), textAlign = TextAlign.Center, lineHeight = 16.sp)
+        Text(text, fontSize = 12.sp, color = WeColors.TextHint, textAlign = TextAlign.Center, lineHeight = 16.sp)
     }
 }
 
@@ -297,12 +385,12 @@ private fun MessageRow(
         verticalAlignment = Alignment.Top
     ) {
         if (!mine) {
-            WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp, thumbPx = 96)
+            WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp)
             Spacer(Modifier.width(8.dp))
         }
         Column(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 268.dp)
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 320.dp)
         ) {
             if (showName) {
                 Text(
@@ -321,10 +409,10 @@ private fun MessageRow(
                 }
                 if (mine && m.status == "failed") {
                     Box(
-                        Modifier.size(18.dp).clip(CircleShape).background(WeColors.Badge).clickable(onClick = onRetry),
+                        Modifier.size(48.dp).clickable(onClickLabel = "重新发送", onClick = onRetry),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("!", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("重试", color = WeColors.ErrorText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.width(6.dp))
                 }
@@ -340,7 +428,7 @@ private fun MessageRow(
             }
             if (!reactions.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                FlowRow(horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     reactions.forEach { (key, count) ->
                         Box(
                             Modifier.padding(end = 4.dp).clip(RoundedCornerShape(4.dp))
@@ -354,7 +442,7 @@ private fun MessageRow(
         }
         if (mine) {
             Spacer(Modifier.width(8.dp))
-            WeAvatar(url = avatarUrl, name = "我", size = 40.dp, thumbPx = 96)
+            WeAvatar(url = avatarUrl, name = "我", size = 40.dp)
         }
     }
 }
@@ -383,12 +471,16 @@ private fun fileCardText(m: Message): String {
 
 @Composable
 private fun ImageBubble(m: Message, onClick: (String) -> Unit) {
-    val url = m.mediaUrl ?: return
+    val url = m.mediaUrl
+    if (url.isNullOrBlank()) {
+        Text("图片不可用", color = WeColors.TextSecondary, fontSize = 14.sp)
+        return
+    }
     val ratio = if (m.width > 0 && m.height > 0) (m.width.toFloat() / m.height.toFloat()).coerceIn(0.45f, 2.2f) else 4f / 3f
     val wDp = 168.dp
     val hDp = (168f / ratio).dp
     Box(
-        Modifier.size(wDp, hDp).clip(RoundedCornerShape(6.dp)).background(Color(0xFFDDDDDD)).clickable { onClick(url) },
+        Modifier.size(wDp, hDp).clip(RoundedCornerShape(6.dp)).background(WeColors.Divider).clickable(onClickLabel = "查看大图") { onClick(url) },
         contentAlignment = Alignment.Center
     ) {
         MatrixImage(
@@ -413,17 +505,17 @@ private fun InputBar(
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.6.dp, color = WeColors.Divider)
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable { onTogglePanel(1) },
+                Modifier.size(48.dp).clip(CircleShape).clickable { onTogglePanel(1) },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Mood,
                     contentDescription = "表情",
-                    tint = WeColors.TextPrimary,
+                    tint = if (panel == 1) WeColors.Action else WeColors.TextPrimary,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -434,10 +526,10 @@ private fun InputBar(
                 modifier = Modifier
                     .weight(1f)
                     .onFocusChanged { if (it.isFocused) onFocus() }
-                    .heightIn(min = 38.dp, max = 110.dp)
+                    .heightIn(min = 48.dp, max = 110.dp)
                     .clip(RoundedCornerShape(5.dp))
                     .background(Color.White)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
                 textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary, lineHeight = 21.sp),
                 cursorBrush = SolidColor(WeColors.Green),
                 maxLines = 5,
@@ -451,12 +543,12 @@ private fun InputBar(
                 }
             )
             Spacer(Modifier.width(6.dp))
-            if (draft.isNotEmpty()) {
+            if (draft.isNotBlank()) {
                 Box(
                     Modifier
-                        .height(36.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(WeColors.Green)
+                        .background(WeColors.Action)
                         .clickable(onClick = onSend)
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
@@ -465,13 +557,13 @@ private fun InputBar(
                 }
             } else {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).clickable { onTogglePanel(2) },
+                    Modifier.size(48.dp).clip(CircleShape).clickable { onTogglePanel(2) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AddCircleOutline,
                         contentDescription = "更多",
-                        tint = WeColors.TextPrimary,
+                        tint = if (panel == 2) WeColors.Action else WeColors.TextPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -494,13 +586,13 @@ private val EMOJIS = listOf(
 @Composable
 private fun EmojiPanel(onPick: (String) -> Unit) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(8),
+        columns = GridCells.Adaptive(48.dp),
         modifier = Modifier.fillMaxWidth().height(200.dp).background(WeColors.BottomBar),
         contentPadding = PaddingValues(8.dp)
     ) {
         items(EMOJIS) { e ->
             Box(
-                Modifier.aspectRatio(1f).padding(2.dp).clip(RoundedCornerShape(6.dp)).clickable { onPick(e) },
+                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).clickable { onPick(e) },
                 contentAlignment = Alignment.Center
             ) {
                 Text(e, fontSize = 24.sp)
@@ -531,7 +623,7 @@ private fun PlusPanel(onPickImage: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("图片", fontSize = 11.sp, color = WeColors.TextSecondary)
+            Text("图片", fontSize = 12.sp, color = WeColors.TextSecondary)
         }
     }
 }

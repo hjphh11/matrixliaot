@@ -90,6 +90,23 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
+    fun transaction(block: () -> Unit) {
+        val database = writableDatabase
+        database.beginTransaction()
+        try {
+            block()
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun removeMeta(key: String) {
+        writableDatabase.delete("meta", "key=?", arrayOf(key))
+    }
+
+    @Synchronized
     fun setSelf(userId: String) = putMeta("self_id", userId)
 
     // ------------------------------------------------------------------ 房间
@@ -158,9 +175,24 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     @Synchronized
     fun deleteRoom(roomId: String) {
         writableDatabase.apply {
-            execSQL("DELETE FROM messages WHERE room_id=?", arrayOf(roomId))
             execSQL("DELETE FROM members WHERE room_id=?", arrayOf(roomId))
             execSQL("DELETE FROM rooms WHERE room_id=?", arrayOf(roomId))
+            clearRoomHistory(roomId)
+            removeMeta("hidden:$roomId")
+            removeMeta("cleared:$roomId")
+        }
+    }
+
+    @Synchronized
+    fun clearRoomHistory(roomId: String) {
+        writableDatabase.apply {
+            delete("messages", "room_id=?", arrayOf(roomId))
+            execSQL("UPDATE rooms SET last_ts=0,last_body='',last_sender=NULL,last_event_id=NULL,unread=0,highlight=0 WHERE room_id=?", arrayOf(roomId))
+            removeMeta("pinned:$roomId")
+            removeMeta("unread:$roomId")
+            removeMeta("older:$roomId")
+            val prefix = "history:${roomId.length}:$roomId:"
+            delete("meta", "substr(key,1,?)=?", arrayOf(prefix.length.toString(), prefix))
         }
     }
 
@@ -213,6 +245,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun markRead(roomId: String) {
+        removeMeta("unread:$roomId")
         writableDatabase.execSQL("UPDATE rooms SET unread=0, highlight=0 WHERE room_id=?", arrayOf(roomId))
     }
 
@@ -225,6 +258,9 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     @Synchronized
     fun updateRoomLast(roomId: String, ts: Long, preview: String, sender: String?, eventId: String?) {
         if (eventId != null) {
+            if (getMeta("hidden:$roomId") != null && getRoom(roomId)?.lastEventId != eventId) {
+                removeMeta("hidden:$roomId")
+            }
             writableDatabase.execSQL(
                 "UPDATE rooms SET last_ts=?, last_body=?, last_sender=?, last_event_id=? WHERE room_id=?",
                 arrayOf(ts, preview, sender, eventId, roomId)
@@ -251,10 +287,22 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     fun listRooms(): List<RoomSummary> {
         val out = ArrayList<RoomSummary>()
         readableDatabase.rawQuery(
-            "SELECT * FROM rooms WHERE membership IN ('join','invite') AND is_space=0 ORDER BY last_ts DESC",
+            """SELECT r.*, p.value AS pinned, h.value AS hidden, u.value AS manual_unread
+                FROM rooms r LEFT JOIN meta p ON p.key='pinned:' || r.room_id
+                LEFT JOIN meta h ON h.key='hidden:' || r.room_id
+                LEFT JOIN meta u ON u.key='unread:' || r.room_id
+                WHERE membership IN ('join','invite') AND is_space=0
+                ORDER BY pinned IS NOT NULL DESC, last_ts DESC""",
             null
         ).use { c ->
-            while (c.moveToNext()) out.add(c.toRoom())
+            while (c.moveToNext()) {
+                val room = c.toRoom()
+                out.add(room.copy(
+                    pinned = c.getInt(c.getColumnIndexOrThrow("pinned")) == 1,
+                    hidden = room.membership == "join" && c.getInt(c.getColumnIndexOrThrow("hidden")) == 1,
+                    unread = maxOf(room.unread, c.getInt(c.getColumnIndexOrThrow("manual_unread")))
+                ))
+            }
         }
         return out
     }
@@ -431,13 +479,19 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
+    fun messageCount(): Long = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system')", null
+    ).use { it.moveToFirst(); it.getLong(0) }
+
+    @Synchronized
     fun listMessages(roomId: String, limit: Int = 300): List<Message> {
         val out = ArrayList<Message>()
         readableDatabase.rawQuery(
-            "SELECT * FROM (SELECT * FROM messages WHERE room_id=? ORDER BY ts DESC, rowid DESC LIMIT ?) ORDER BY ts ASC, rowid ASC",
+            "SELECT * FROM messages WHERE room_id=? ORDER BY ts DESC, rowid DESC LIMIT ?",
             arrayOf(roomId, limit.toString())
         ).use { c ->
             while (c.moveToNext()) out.add(c.toMessage())
+            out.reverse()
         }
         return out
     }

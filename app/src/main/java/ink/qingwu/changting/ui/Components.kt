@@ -1,10 +1,9 @@
 package ink.qingwu.changting.ui
 
+import kotlinx.coroutines.flow.first
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
-
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -44,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import ink.qingwu.changting.data.ChatRepository
+import ink.qingwu.changting.data.MediaKind
 
 val LocalRepo = staticCompositionLocalOf<ChatRepository> { error("ChatRepository 未提供") }
 
@@ -57,15 +60,36 @@ fun MatrixImage(
     contentScale: ContentScale = ContentScale.Crop,
     placeholder: @Composable () -> Unit = {}
 ) {
-    val repo = LocalRepo.current
-    val bmp by produceState<ImageBitmap?>(initialValue = null, url, thumbPx) {
-        value = if (url.isNullOrBlank()) null else repo.loadImage(url, thumbPx)
-    }
-    val b = bmp
+    val state = rememberMedia(url, thumbPx)
+    val b = state.bitmap
     if (b != null) {
-        Image(bitmap = b, contentDescription = null, modifier = modifier, contentScale = contentScale)
+        Image(bitmap = b, contentDescription = "聊天图片", modifier = modifier, contentScale = contentScale)
     } else {
-        Box(modifier) { placeholder() }
+        Box(modifier, contentAlignment = Alignment.Center) {
+            if (state.loading) placeholder()
+            else Text("图片加载失败", color = Color.White, fontSize = 13.sp,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp)).padding(8.dp))
+        }
+    }
+}
+
+private data class MediaState(val bitmap: ImageBitmap? = null, val loading: Boolean = true)
+
+@Composable
+private fun rememberMedia(url: String?, thumbPx: Int?, kind: MediaKind = MediaKind.IMAGE): MediaState {
+    val repo = LocalRepo.current
+    return key(url, thumbPx, kind) {
+        val state by produceState(MediaState()) {
+            val offline = !repo.syncState.value.connected
+            val bitmap = repo.loadImage(url, thumbPx, kind)
+            value = MediaState(bitmap, loading = false)
+            if (bitmap == null && url?.startsWith("mxc://") == true &&
+                (offline || !repo.syncState.value.connected)) {
+                repo.syncState.first { it.connected }
+                value = MediaState(repo.loadImage(url, thumbPx, kind), loading = false)
+            }
+        }
+        state
     }
 }
 
@@ -75,8 +99,7 @@ private val avatarPalette = listOf(
 )
 
 fun avatarColor(name: String): Color {
-    val h = name.hashCode().let { if (it < 0) -it else it }
-    return avatarPalette[h % avatarPalette.size]
+    return avatarPalette[kotlin.math.abs(name.hashCode() % avatarPalette.size)]
 }
 
 /** 微信风格的圆角方形头像：有图显示图，无图显示彩色底 + 首字。 */
@@ -86,23 +109,19 @@ fun WeAvatar(
     name: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    corner: Dp = 6.dp,
-    thumbPx: Int = 128
+    corner: Dp = 6.dp
 ) {
-    val repo = LocalRepo.current
-    val bmp by produceState<ImageBitmap?>(initialValue = null, url, thumbPx) {
-        value = if (url.isNullOrBlank()) null else repo.loadImage(url, thumbPx)
-    }
+    val state = rememberMedia(url, 160, MediaKind.AVATAR)
     Box(
         modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(avatarColor(name)),
         contentAlignment = Alignment.Center
     ) {
-        val b = bmp
+        val b = state.bitmap
         if (b != null) {
             Image(bitmap = b, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
             Text(
-                text = name.trim().take(1).ifBlank { "聊" },
+                text = name.trim().ifBlank { "聊" }.let { it.substring(0, it.offsetByCodePoints(0, 1)) },
                 color = Color.White,
                 fontSize = (size.value * 0.42f).sp,
                 fontWeight = FontWeight.Medium
@@ -125,7 +144,7 @@ fun WeTopBar(
             .background(WeColors.BarBg)
             .statusBarsPadding()
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(48.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             if (onBack != null) {
                 Box(
                     modifier = Modifier
@@ -158,7 +177,7 @@ fun WeTopBar(
                     Text(
                         text = subtitle,
                         color = WeColors.TextSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -178,7 +197,7 @@ fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return
     Box(
         modifier = modifier
-            .height(18.dp)
+            .heightIn(min = 18.dp)
             .widthIn(min = 18.dp)
             .clip(CircleShape)
             .background(WeColors.Badge)
@@ -220,23 +239,23 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun EmptyState(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
+fun EmptyState(title: String, subtitle: String?, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFE3E5E8)),
+            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(WeColors.ActionSurface),
             contentAlignment = Alignment.Center
         ) {
-            Text("亭", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("亭", color = WeColors.Action, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(16.dp))
-        Text(title, color = WeColors.TextSecondary, fontSize = 15.sp, textAlign = TextAlign.Center)
+        Text(title, color = WeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         if (!subtitle.isNullOrBlank()) {
             Spacer(Modifier.height(6.dp))
-            Text(subtitle, color = WeColors.TextHint, fontSize = 12.sp, textAlign = TextAlign.Center)
+            Text(subtitle, color = WeColors.TextHint, fontSize = 14.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -260,7 +279,7 @@ fun openBatteryWhitelistSettings(context: Context) {
     runCatching {
         context.startActivity(
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                .setData(Uri.parse("package:${context.packageName}"))
+                .setData("package:${context.packageName}".toUri())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }.onFailure {

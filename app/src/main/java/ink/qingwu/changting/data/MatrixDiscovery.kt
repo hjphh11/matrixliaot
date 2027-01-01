@@ -38,7 +38,8 @@ object MatrixDiscovery {
     fun serverFromInput(rawServer: String, rawUser: String): String {
         val user = rawUser.trim()
         if (looksLikeUserId(user)) return user.substringAfterLast(":")
-        return rawServer.trim()
+        val address = rawServer.trim()
+        return if (address.equals("martix", ignoreCase = true)) "matrix.qingwu.ink" else address
     }
 
     suspend fun discover(rawInput: String): ServerProfile = withContext(Dispatchers.IO) {

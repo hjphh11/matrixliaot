@@ -2,6 +2,9 @@ package ink.qingwu.changting.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -42,16 +44,31 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatsTab(onOpenRoom: (String) -> Unit) {
+fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     val repo = LocalRepo.current
-    val rooms by repo.rooms.collectAsStateWithLifecycle()
+    val allRooms by repo.rooms.collectAsStateWithLifecycle()
+    val rooms = remember(allRooms) { allRooms.filterNot { it.hidden } }
+    var deleting by remember { mutableStateOf<RoomSummary?>(null) }
+    deleting?.let { room ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("删除该聊天？") },
+            text = { Text("将清除「${room.name}」的本机聊天记录并从列表移除。你仍在房间中，服务器上的消息会保留。") },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                repo.hideRoom(room.roomId, clearHistory = true)
+            }) { Text("删除", color = WeColors.ErrorText) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            containerColor = Color.White
+        )
+    }
     val sync by repo.syncState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val unread = rooms.filter { it.membership == "join" }.sumOf { it.unread }
     var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
-        WeTopBar(title = if (unread > 0) "长亭($unread)" else "长亭")
+        WeTopBar(title = if (unread > 0) "长亭（$unread）" else "长亭") { RoomActionsMenu(onAction) }
 
         // 下拉刷新：取消挂着的长轮询，立即向服务器拉一轮增量同步
         PullToRefreshBox(
@@ -75,7 +92,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit) {
                         Modifier.fillMaxWidth().background(Color(0xFFF7F7F7)).padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("正在同步…", color = WeColors.TextSecondary, fontSize = 11.sp)
+                        Text("正在同步…", color = WeColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
 
@@ -87,7 +104,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit) {
                     ) {
                         EmptyState(
                             title = "还没有聊天",
-                            subtitle = if (sync.connected) "下拉可刷新；去「发现」加入一个公开房间，或让朋友邀请你" else "正在从服务器同步会话…",
+                            subtitle = if (sync.connected) "点右上角的加号创建或加入房间" else "正在从服务器同步会话…",
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -104,12 +121,18 @@ fun ChatsTab(onOpenRoom: (String) -> Unit) {
                                             }
                                         }
                                     },
-                                    onDecline = { scope.launch { repo.declineInvite(room.roomId) } }
+                                    onDecline = {
+                                        scope.launch {
+                                            repo.declineInvite(room.roomId).onFailure {
+                                                repo.actionMessage.value = "拒绝邀请失败：${it.message}"
+                                            }
+                                        }
+                                    }
                                 )
                             } else {
-                                RoomRow(room = room, onClick = { onOpenRoom(room.roomId) })
+                                RoomRow(room, { onOpenRoom(room.roomId) }, { deleting = room })
                             }
-                            WeDivider(indent = 80.dp)
+                            WeDivider(indent = 76.dp)
                         }
                     }
                 }
@@ -119,50 +142,54 @@ fun ChatsTab(onOpenRoom: (String) -> Unit) {
 }
 
 @Composable
-private fun RoomRow(room: RoomSummary, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(WeColors.ListBg)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        WeAvatar(url = room.avatarUrl, name = room.name.ifBlank { "聊天" }, size = 48.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = room.name.ifBlank { "聊天" },
-                    fontSize = 16.sp,
-                    color = WeColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(TimeFormat.listTime(room.lastTs), fontSize = 11.sp, color = WeColors.TextHint)
-            }
-            Spacer(Modifier.height(5.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val preview = room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else " " }
-                Text(
-                    text = preview,
-                    fontSize = 13.sp,
-                    color = WeColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (room.unread > 0) {
+private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit) {
+    var expanded by remember(room.roomId) { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(if (room.pinned || expanded) Color(0xFFF0F0F0) else WeColors.ListBg)
+                .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WeAvatar(url = room.avatarUrl, name = room.name.ifBlank { "聊天" }, size = 48.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = room.name.ifBlank { "聊天" },
+                        fontSize = 16.sp,
+                        color = WeColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Spacer(Modifier.width(8.dp))
-                    UnreadBadge(room.unread)
-                } else if (room.highlight > 0) {
-                    Spacer(Modifier.width(8.dp))
-                    RedDot()
+                    Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint)
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val preview = room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" }
+                    Text(
+                        text = preview,
+                        fontSize = 13.sp,
+                        color = WeColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (room.unread > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        UnreadBadge(room.unread)
+                    } else if (room.highlight > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        RedDot()
+                    }
                 }
             }
         }
+        ChatActionsMenu(room, expanded, { expanded = false }, onDelete)
     }
 }
 
@@ -194,7 +221,7 @@ private fun InviteRow(room: RoomSummary, onAccept: () -> Unit, onDecline: () -> 
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xFFF2F3F5))
                         .clickable(onClick = onDecline)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("拒绝", fontSize = 13.sp, color = WeColors.TextSecondary)
@@ -203,9 +230,9 @@ private fun InviteRow(room: RoomSummary, onAccept: () -> Unit, onDecline: () -> 
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(WeColors.Green)
+                        .background(WeColors.Action)
                         .clickable(onClick = onAccept)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("接受", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Medium)

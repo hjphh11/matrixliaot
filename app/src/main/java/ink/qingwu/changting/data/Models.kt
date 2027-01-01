@@ -82,6 +82,8 @@ data class RoomSummary(
     val lastBody: String = "",
     val lastSender: String? = null,
     val lastEventId: String? = null,
+    val pinned: Boolean = false,
+    val hidden: Boolean = false,
     val unread: Int = 0,
     val highlight: Int = 0,
     val memberCount: Int = 0

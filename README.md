@@ -1,28 +1,30 @@
 # 长亭 Android · matrixliaot
 
-给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），界面按微信的四栏结构实现（消息 / 通讯录 / 发现 / 我）。
+给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.4.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.5.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
-- 可安装包：`dist/changting-1.4.0-debug.apk`（debug 签名，约 21.7 MB）
+- [下载长亭 1.5.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.5.0/changting-1.5.0-debug.apk)（调试签名）
 
 ## 功能总览
 
 | 模块 | 已实现内容 |
 |---|---|
-| **登录** | 自选服务器（预设「长亭 matrix.qingwu.ink」「matrix.org」或任意自建地址 / `http://` 内网地址 / `:8448`）；用户名可写 `@user:server`（自动以冒号后域名作服务器）；密码显隐；`/login` 流程预检；实时阶段提示「检测服务器 → 已适配 XXX · 规范 vX · 认证/旧版媒体 → 正在登录」；中文错误归一化 |
+| **登录** | 默认填入 `martix`（对应 `matrix.qingwu.ink`），支持手填服务器（自建域名 / `http://` 内网地址 / `:8448`）；用户名可写 `@user:server`（自动以冒号后域名作服务器）；密码显隐；`/login` 流程预检；实时阶段提示「检测服务器 → 已适配 XXX · 规范 vX · 认证/旧版媒体 → 正在登录」；中文错误归一化 |
 | **消息列表** | 头像/名称/最近消息预览/时间（今天 HH:mm / 昨天 / 周X / 日期）/未读红点（99+）/高亮小红点；群邀请行（拒绝 / 接受）；断线黄色提示条或「正在同步…」；标题显示「长亭(未读总数)」 |
-| **聊天页** | 微信同款绿气泡（自己 `#95EC69`、对方白色、圆角 6dp、自己的消息靠右绿色头像）；群聊显示发言人昵称；5 分钟时间分隔；系统消息（进群/退群/改名/改公告）；撤回提示；表情回应聚合（👍 2 形式）；图片消息（圆角缩略图、点击全屏黑底查看、再点/返回关闭）；加密房间提示条；发送中菊花、失败红色「!」点击重试；「正在输入…」显示在标题副文案 |
+| **聊天页** | 微信同款绿气泡（自己 `#95EC69`、对方白色、圆角 6dp、自己的消息靠右并显示个人头像）；群聊显示发言人昵称；5 分钟时间分隔；系统消息（进群/退群/改名/改公告）；撤回提示；表情回应聚合（👍 2 形式）；图片消息（圆角缩略图、点击全屏黑底查看、再点/返回关闭）；加密房间提示条；发送中菊花、失败红色「!」点击重试；「正在输入…」显示在标题副文案 |
 | **输入栏** | 表情面板（64 个常用 emoji，点选插入）；加号面板 → 图片（系统相册选择器 → 上传 → `m.image`）；多行输入（最多 5 行，随内容增高）；有内容时右侧出现绿色「发送」；输入节流发送 typing；进入/停留房间自动发已读回执 |
 | **通讯录** | 聚合所有已加入房间的成员（按 user_id 去重），展示昵称与 mxid；点一下发起私聊：`m.direct` 里已有私聊房间则直接进入，否则 `createRoom`（`is_direct` + `trusted_private_chat` + 邀请对方） |
-| **发现** | 输入房间 ID / 别名直接加入（`#room:server`、`!id:server`）；服务器公开房间目录（`/publicRooms`）：加载、刷新、加载更多、加入 / 进入 |
-| **我** | 资料卡（昵称、长亭号、设备 ID）；服务器地址、服务端实现与版本、规范版本、API 前缀、媒体接口；「协议自动适配」能力清单（默认展开）；登录方式；同步状态与上次同步时间；重新同步（清同步游标重拉）；退出登录（二次确认并清空本地缓存） |
+| **长按聊天** | 标为已读或未读、置顶或取消置顶、不显示、删除。隐藏保留本机记录，删除需确认并清除该房间本机消息。两者均不退房，可通过加号中的「隐藏的聊天」重新打开，收到新消息也会重新显示 |
+| **创建房间** | 点击消息页右上角加号，填写名称，多选联系人或输入完整 Matrix ID 并勾选。默认创建私密房间，支持不邀请成员 |
+| **加号 → 加入聊天 / 公开房间** | 输入房间 ID / 别名直接加入（`#room:server`、`!id:server`）；服务器公开房间目录（`/publicRooms`）：加载、刷新、加载更多、加入 / 进入 |
+| **我 → 设置** | 点击头像可选图、预览并上传到服务器。消息通知、存储与聊天记录、消息同步、服务器与协议分别进入子页；资料卡（昵称、长亭号、设备 ID）；服务器地址、服务端实现与版本、规范版本、API 前缀、媒体接口；「协议自动适配」能力清单（默认展开）；登录方式；同步状态与上次同步时间；重新同步（清同步游标重拉）；退出登录（二次确认并清空本地缓存） |
 | **聊天信息** | 群名 / 公告 / 别名 / 房间 ID / 成员数；成员列表（`joined_members`）；加密提示；非私聊群聊可「退出群聊」（二次确认） |
-| **本地数据** | SQLite 缓存房间、消息、成员、meta；冷启动先用缓存秒开列表再后台增量同步；会话与服务器画像存 SharedPreferences |
+| **本地数据** | SQLite 保存已同步的房间、消息、成员和元数据；头像与图片分别使用 32 MB 和 224 MB 的应用专属磁盘缓存，可在设置中分别清理；冷启动先用缓存秒开列表再后台增量同步；会话与服务器画像存 SharedPreferences |
 | **消息通知（本机直出）** | Android 13+ 首次进首页申请一次通知权限；「我」页可开关「新消息通知」、查看系统通知权限与后台接收状态；退到后台后新消息按会话弹通知（群聊「昵称：内容」多行聚合、私聊只显示内容、会话首字彩色大图标、同一会话多条累加最多 6 行）；点击通知直达对应聊天（冷启动 / 后台 / 已在其他页面均可，对应会话通知自动收起）；正在看的会话不重复提醒，聊天页退到后台后恢复提醒；接受 / 拒绝邀请、加入 / 退出群聊同步清通知；群邀请提醒；**没有任何前台服务 / 常驻通知**；退出登录 / 关闭开关立即撤通知、停心跳与定时任务 |
 | **开箱即用后台连接（默认，1.4.0：无常驻通知）** | **不需要安装任何其他 App，通知栏也不放常驻通知**：登录后长亭用进程内的 `/sync` 长轮询实时收消息（退到后台 / 锁屏仍在线）；进程被系统清理 / 强杀后，`AlarmManager` 约每分钟一次的后台心跳把进程拉起（最迟约 1 分钟恢复实时接收），WorkManager 约 15 分钟兜底；开机（`BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED`）与应用更新（`MY_PACKAGE_REPLACED`）后由 `BootReceiver` 自动恢复，**无需打开 App**；首次进首页引导加入电池优化白名单（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`，实时显示是否已加入；白名单可避免系统冻结后台进程）；「我」页展示「后台接收：实时接收中（无常驻通知）」 |
-| **下拉刷新（1.4.0）** | 消息列表 / 通讯录 / 发现（公开房间）支持 Material3 下拉刷新：立即取消挂着的长轮询并向服务器拉一轮增量同步（实测约 20–40ms 完成），失败弹 Snackbar「刷新失败：无法连接服务器」；发现页同时保留列表右上角刷新按钮 |
+| **下拉刷新（1.4.0）** | 消息列表 / 通讯录 / 公开房间支持 Material3 下拉刷新：立即取消挂着的长轮询并向服务器拉一轮增量同步（实测约 20–40ms 完成），失败弹 Snackbar「刷新失败：无法连接服务器」；公开房间页同时保留列表右上角刷新按钮 |
 | **同步加速（1.4.0）** | `MatrixApi.sync` 改为可取消的 OkHttp 异步调用：下拉刷新 / 回到前台 / 手动重同步会立刻 cancel 旧长轮询并以 `timeout=0` 拉取最新数据；回到前台（`onResume`）自动触发一次立即同步；断线重连退避由 2s→30s 改为 1s→8s；mock 长轮询改为 50ms 轮询注入队列（实测后台消息通知到达约 0.2–0.3 秒） |
 | **离线推送增强（UnifiedPush，可选真·离线）** | 设备装有 UnifiedPush 分发器（如 ntfy）时自动启用：选中分发器 → 注册拿到推送端点（如 `https://ntfy.sh/upXXXX?up=1`）→ 校验端点所在服务器的 Matrix 推送网关（`GET .../_matrix/push/v1/notify` 应返回 `{"unifiedpush":{"gateway":"matrix"}}`）→ 调 `POST /_matrix/client/v3/pushers/set` 注册 pusher（`pushkey`=端点、`data.url`=网关、`app_id=ink.qingwu.changting`）→ 成功后停用本机心跳与定时任务（长亭自身不再持有任何后台任务）。此后即使应用进程已被系统回收 / 未运行，服务器把事件 POST 给网关、经推送服务器投递给分发器，再由分发器拉起应用进程并投递 Matrix 推送 JSON：带正文时立即弹会话通知，不带正文（`event_id_only`）时由随后的同步补发，两条路径按 `event_id` 去重；点击通知直达对应会话。「我」页展示连接状态 / 端点 / 最近推送时间，可点击重试；关闭开关、退出登录或卸载分发器时自动 `kind=null` 注销 pusher 并回退本机保活 |
 
@@ -61,9 +63,9 @@ cd D:/zm/matrixliaot
 # 或设置环境变量 ANDROID_HOME
 
 ./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk（与 dist/changting-1.4.0-debug.apk 同源）
+# 产物：app/build/outputs/apk/debug/app-debug.apk（与 dist/changting-1.5.0-debug.apk 同源）
 
-adb install -r dist/changting-1.4.0-debug.apk
+adb install -r dist/changting-1.5.0-debug.apk
 ```
 
 ### 登录
@@ -124,7 +126,7 @@ matrixliaot/
 │        ├─ ui/                             # Theme / Components / Login / Home / Chats / Contacts / Discover / Me / Chat / RoomInfo
 │        └─ util/TimeFormat.kt              # 列表时间 / 聊天时间 / 相对时间 / 文件大小
 ├─ tools/mock_homeserver.py                 # 本地测试服务器（现代 / legacy + `/_mock/send` 注入 + pushers/推送网关转发 + 50ms 长轮询）
-├─ dist/changting-1.4.0-debug.apk           # 可安装包
+├─ dist/changting-1.5.0-debug.apk           # 可安装包
 ├─ gradle/ gradlew gradlew.bat              # Gradle Wrapper 9.6.0
 ├─ build.gradle.kts settings.gradle.kts gradle.properties .gitignore
 └─ README.md CHANGELOG.md
@@ -137,10 +139,10 @@ matrixliaot/
 - **离线推送增强（UnifiedPush）为可选能力**：设备恰巧装了 ntfy 等分发器时自动启用（「服务器 → Matrix 推送网关 → 推送服务器 → 分发器 → 拉起长亭进程」，进程被回收也能秒收，由分发器持有一条静默常驻通知）；未装分发器不影响默认后台接收，也不会再显示「未安装分发器」之类的失败提示。
 - **部署侧要求**：Matrix 服务器需允许/能访问支持 Matrix 网关的推送服务器（如 ntfy `https://ntfy.sh` 或自建 ntfy，`GET .../_matrix/push/v1/notify` 返回 `{"unifiedpush":{"gateway":"matrix"}}`）；建议服务端开启内容（`include_content`）以获得最快的推送直出通知，否则由随后的同步补发。分发器（ntfy App）自身会有一条低优先级常驻通知，且需允许其后台运行；未证实与长亭真实服务器的联调（本地 mock 已验证全链路）。
 - 无静音分组、通知栏快捷回复 / 标记已读。
-- **无历史翻页**：每房间本地保留最近 300 条（首轮 sync 拉 40 条），未接 `/messages` 向上翻页。
+- **历史记录范围**：聊天页先显示最近 300 条本机事件，向上滚动可继续读取更早的本机记录。首轮同步请求 40 条。读完本机记录后可点「加载更早的消息」，也可在「聊天信息」点「加载全部」，通过 `/messages` 分页保存当前会话的可访问历史。离开页面会暂停，下次从已保存的进度继续。历史范围受服务器保留策略和权限限制。清理图片或头像缓存不会删除消息；退出登录会清除本机记录，退出群聊会移除该群的本机记录。
 - **消息类型**：文字、表情、图片可发；视频/语音/文件/位置只展示卡片，不支持发送、下载与播放；回复引用、线程无 UI。
 - **凭据存储**：token 存 SharedPreferences 明文；`usesCleartextTraffic=true`（为兼容自建 `http://` 服务器）。
-- 无多账号、无消息搜索、无头像上传、无 release 签名配置。
+- 无多账号、无消息搜索、无 release 签名配置。
 
 
 ## 参考的开源项目

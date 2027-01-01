@@ -2,7 +2,6 @@ package ink.qingwu.changting.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,8 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,15 +59,10 @@ fun ContactsTab(onOpenRoom: (String) -> Unit) {
             modifier = Modifier.fillMaxSize().weight(1f)
         ) {
         LazyColumn(Modifier.fillMaxSize()) {
-            item { SectionHeader("长亭空间成员（${contacts.size}）") }
+            item { SectionHeader("联系人（${contacts.size}）") }
             if (contacts.isEmpty()) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            "还没有遇到过其他成员\n加入一个公开房间后，成员会出现在这里，点一下就能私聊",
-                            color = WeColors.TextHint, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 20.sp
-                        )
-                    }
+                    EmptyState("暂无联系人", "加入公开房间后，可以在这里找到其他成员并发起私聊。", Modifier.fillParentMaxHeight(0.8f))
                 }
             }
             items(contacts, key = { it.userId }) { c ->
@@ -111,7 +103,7 @@ private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () 
             Text(c.displayName, fontSize = 16.sp, color = WeColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (c.directRoomId != null) "私聊已建立 · ${c.userId}" else c.userId,
+                text = c.userId,
                 fontSize = 12.sp, color = WeColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
@@ -120,12 +112,12 @@ private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () 
             CircularProgressIndicator(Modifier.size(18.dp), color = WeColors.Green, strokeWidth = 2.dp)
         } else {
             Text(
-                text = "发消息",
+                text = if (c.directRoomId != null) "继续聊" else "发消息",
                 fontSize = 12.sp,
-                color = WeColors.Green,
+                color = WeColors.Action,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFE6F7EE))
+                    .background(WeColors.ActionSurface)
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
