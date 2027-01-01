@@ -199,7 +199,7 @@ internal fun rememberVoicePlayer(onPlaying: (Boolean) -> Unit = {}): (String) ->
 internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -> Unit) {
     val entries = remember(message.bundle) { runCatching { JSONArray(message.bundle) }.getOrDefault(JSONArray()) }
     val play = rememberVoicePlayer()
-    AlertDialog(onDismissRequest = close, title = { Text("聊天记录（${entries.length()}）") },
+    AppDialog(onDismissRequest = close, title = { Text("聊天记录（${entries.length()}）") },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
                 items(entries.length()) { index ->
@@ -219,7 +219,7 @@ internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -
                     HorizontalDivider(color = WeColors.Divider)
                 }
             }
-        }, confirmButton = { TextButton(close) { Text("关闭") } })
+        }, confirmButton = { AppTextButton(close) { Text("关闭") } })
 }
 
 @Composable

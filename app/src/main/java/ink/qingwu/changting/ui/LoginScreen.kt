@@ -1,6 +1,6 @@
 package ink.qingwu.changting.ui
 
-import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -27,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -125,94 +124,113 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
 
-            // 服务器
-            FieldRow("服务器") {
-                BasicTextField(
-                    value = server,
-                    onValueChange = { server = it; error = null },
-                    singleLine = true,
-                    readOnly = loading,
-                    textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
-                    cursorBrush = SolidColor(WeColors.Green),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "服务器地址" },
-                    decorationBox = { inner ->
-                        Box {
-                            if (server.isEmpty()) Text("服务器地址或域名", color = WeColors.TextHint, fontSize = 16.sp)
-                            inner()
-                        }
-                    }
-                )
-            }
-            WeDivider()
-            // 用户名
-            FieldRow("用户名") {
-                BasicTextField(
-                    value = user,
-                    onValueChange = { user = it; error = null },
-                    singleLine = true,
-                    readOnly = loading,
-                    textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
-                    cursorBrush = SolidColor(WeColors.Green),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "用户名" },
-                    decorationBox = { inner ->
-                        Box {
-                            if (user.isEmpty()) Text("请输入账号", color = WeColors.TextHint, fontSize = 16.sp)
-                            inner()
-                        }
-                    }
-                )
-            }
-            if (MatrixDiscovery.looksLikeUserId(user)) {
-                Text(
-                    "完整 Matrix ID：服务器自动取「:」后的域名（${user.substringAfterLast(":")}）",
-                    fontSize = 12.sp, color = WeColors.Link, modifier = Modifier.padding(bottom = 8.dp)
-                )
-            }
-            WeDivider()
-
-            // 密码
-            FieldRow("密码") {
-                BasicTextField(
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    singleLine = true,
-                    readOnly = loading,
-                    textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
-                    cursorBrush = SolidColor(WeColors.Green),
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            if (useMochi) {
+                MochiTextField(server, { server = it; error = null }, Modifier.fillMaxWidth(),
+                    placeholder = "服务器地址或域名", enabled = !loading,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
+                Spacer(Modifier.height(12.dp))
+                MochiTextField(user, { user = it; error = null }, Modifier.fillMaxWidth(),
+                    placeholder = "用户名或完整 Matrix ID", enabled = !loading,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
+                if (MatrixDiscovery.looksLikeUserId(user)) {
+                    Text("服务器自动取自 ${user.substringAfter(':')}", color = WeColors.TextSecondary, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                MochiTextField(password, { password = it; error = null }, Modifier.fillMaxWidth(),
+                    placeholder = "密码", secure = true, enabled = !loading,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "密码" },
-                    decorationBox = { inner ->
-                        Box {
-                            if (password.isEmpty()) Text("请输入密码", color = WeColors.TextHint, fontSize = 16.sp)
-                            inner()
+                    keyboardActions = KeyboardActions(onDone = { submit() }))
+            } else {
+                // 服务器
+                FieldRow("服务器") {
+                    BasicTextField(
+                        value = server,
+                        onValueChange = { server = it; error = null },
+                        singleLine = true,
+                        readOnly = loading,
+                        textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
+                        cursorBrush = SolidColor(WeColors.Green),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "服务器地址" },
+                        decorationBox = { inner ->
+                            Box {
+                                if (server.isEmpty()) Text("服务器地址或域名", color = WeColors.TextHint, fontSize = 16.sp)
+                                inner()
+                            }
                         }
-                    }
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier.size(48.dp).clickable { showPassword = !showPassword },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (showPassword) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                        contentDescription = if (showPassword) "隐藏密码" else "显示密码",
-                        tint = WeColors.TextHint,
-                        modifier = Modifier.size(20.dp)
                     )
                 }
+                WeDivider()
+                // 用户名
+                FieldRow("用户名") {
+                    BasicTextField(
+                        value = user,
+                        onValueChange = { user = it; error = null },
+                        singleLine = true,
+                        readOnly = loading,
+                        textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
+                        cursorBrush = SolidColor(WeColors.Green),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "用户名" },
+                        decorationBox = { inner ->
+                            Box {
+                                if (user.isEmpty()) Text("请输入账号", color = WeColors.TextHint, fontSize = 16.sp)
+                                inner()
+                            }
+                        }
+                    )
+                }
+                if (MatrixDiscovery.looksLikeUserId(user)) {
+                    Text(
+                        "完整 Matrix ID：服务器自动取「:」后的域名（${user.substringAfterLast(":")}）",
+                        fontSize = 12.sp, color = WeColors.Link, modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                WeDivider()
+
+                // 密码
+                FieldRow("密码") {
+                    BasicTextField(
+                        value = password,
+                        onValueChange = { password = it; error = null },
+                        singleLine = true,
+                        readOnly = loading,
+                        textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
+                        cursorBrush = SolidColor(WeColors.Green),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "密码" },
+                        decorationBox = { inner ->
+                            Box {
+                                if (password.isEmpty()) Text("请输入密码", color = WeColors.TextHint, fontSize = 16.sp)
+                                inner()
+                            }
+                        }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.size(48.dp).clickable { showPassword = !showPassword },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (showPassword) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                            tint = WeColors.TextHint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                WeDivider()
+
             }
-            WeDivider()
 
             Spacer(Modifier.height(26.dp))
 
-            MochiButton(onClick = submit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+            AppButton(onClick = submit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                 if (loading) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        AppSpinner(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(progress.ifBlank { "请稍候…" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }

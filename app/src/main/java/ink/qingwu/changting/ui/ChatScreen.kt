@@ -1,7 +1,6 @@
 package ink.qingwu.changting.ui
 
-import ui.feice.mochi.basic.MochiComposerIconButton
-import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiTextField
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -12,7 +11,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +19,6 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.*
 import ink.qingwu.changting.data.canForward
 import kotlinx.coroutines.flow.first
@@ -67,7 +64,6 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mood
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -285,11 +281,12 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
+            wideActions = !selecting,
             title = if (selecting) "已选择 ${selection.size} 条" else title,
             subtitle = if (selecting) null else subtitle,
             onBack = { if (selecting) selection = emptySet() else onBack() },
             right = {
-                if (selecting) TextButton(onClick = { selection = emptySet() }) { Text("取消") }
+                if (selecting) AppTextButton(onClick = { selection = emptySet() }) { Text("取消") }
                 else {
                     SearchToggle(false) { focus.clearFocus(); panel = 0; search = true }
                     Box(
@@ -318,7 +315,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             }
             if (isGroup && pinned.isNotEmpty()) PinStrip(roomId, pinned, byId, revision) { jump = it to it }
             if (jump != null && highlight == null) {
-                TextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
+                AppTextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
             }
             LazyColumn(
                 // Anchor the newest row above the composer as the keyboard or panels resize it.
@@ -402,12 +399,12 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val local = history.size > historyLimit
                         when {
-                            loadingHistory || fetching -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            loadingHistory || fetching -> AppSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
                             !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = WeColors.TextHint)
                             else -> {
                                 historyError?.let { Text(it, fontSize = 12.sp, color = WeColors.ErrorText) }
-                                TextButton(onClick = {
-                                    if (fetching) return@TextButton
+                                AppTextButton(onClick = {
+                                    if (fetching) return@AppTextButton
                                     historyError = null
                                     if (local) {
                                         historyLimit += 300
@@ -442,7 +439,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             if (selecting) {
                 Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
                     listOf("逐条转发", "合并转发").forEachIndexed { index, label ->
-                        TextButton(modifier = Modifier.weight(1f),
+                        AppTextButton(modifier = Modifier.weight(1f),
                         onClick = {
                             val chosen = msgs.filter { it.eventId in selection && it.canForward() }
                             if (chosen.size == selection.size) { merged = index == 1; forward = chosen }
@@ -568,7 +565,7 @@ private fun MessageRow(
         verticalAlignment = Alignment.Top
     ) {
         if (selecting) {
-            Checkbox(selected, null, enabled = m.canForward(), modifier = Modifier.size(40.dp))
+            AppCheckbox(selected, null, enabled = m.canForward(), modifier = Modifier.size(40.dp))
         }
         if (!mine) {
             WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp)
@@ -590,7 +587,7 @@ private fun MessageRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (mine && (m.status == "sending" || m.status == "uploading")) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = WeColors.TextHint, strokeWidth = 2.dp)
+                    AppSpinner(Modifier.size(16.dp), color = WeColors.TextHint, strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
                 }
                 if (mine && m.status == "failed") {
@@ -655,7 +652,7 @@ internal fun ImageBubble(m: Message) {
             thumbPx = 480,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            placeholder = { CircularProgressIndicator(Modifier.size(20.dp), color = WeColors.TextHint, strokeWidth = 2.dp) }
+            placeholder = { AppSpinner(Modifier.size(20.dp), color = WeColors.TextHint, strokeWidth = 2.dp) }
         )
     }
 }
@@ -680,12 +677,20 @@ private fun InputBar(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            MochiComposerIconButton(toggleVoice) {
+            ComposerButton(toggleVoice) {
                 Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
             if (voice) VoiceButton(Modifier.weight(1f), transcript, onVoice)
-            else BasicTextField(
+            else if (useMochi) {
+                MochiTextField(
+                    value = draft, onValueChange = onDraft, modifier = Modifier.weight(1f).focusRequester(inputFocus),
+                    placeholder = if (panel == 0) "发消息" else "", singleLine = false, maxLines = 5,
+                    onFocusChange = { if (it) onFocus() }, clearButton = false,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() })
+                )
+            } else BasicTextField(
                 value = draft,
                 onValueChange = onDraft,
                 modifier = Modifier
@@ -708,18 +713,18 @@ private fun InputBar(
                     }
                 }
             )
-            MochiComposerIconButton({ onTogglePanel(1) }) {
+            ComposerButton({ onTogglePanel(1) }) {
                 Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
                     if (panel == 1) "切换键盘" else "表情",
                     if (panel == 1) Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp)
                     else Modifier.size(31.dp))
             }
             if (!voice && draft.isNotBlank()) {
-                MochiButton(onClick = onSend) {
+                AppButton(onClick = onSend) {
                     Text("发送", color = Color.White)
                 }
             } else {
-                MochiComposerIconButton(onClick = { onTogglePanel(2) }) {
+                ComposerButton(onClick = { onTogglePanel(2) }) {
                     Icon(
                         imageVector = Icons.Outlined.AddCircleOutline,
                         contentDescription = "更多",
@@ -762,7 +767,7 @@ private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
     val labels = listOf("所有表情", "收藏 · 长按表情添加或移除", "手势", "生活")
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ search = !search; query = "" }) {
+            AppIconButton({ search = !search; query = "" }) {
                 Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
             }
             repeat(4) { index ->
@@ -777,7 +782,7 @@ private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            IconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
+            AppIconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
         }
         if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
         Spacer(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp).width(42.dp).height(4.dp)
@@ -888,9 +893,9 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
                     }
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
                 contentScale = ContentScale.Fit,
-                placeholder = { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+                placeholder = { AppSpinner(color = Color.White, strokeWidth = 2.dp) }
             )
-            TextButton(enabled = !saving, onClick = {
+            AppTextButton(enabled = !saving, onClick = {
                 if (android.os.Build.VERSION.SDK_INT >= 29) save(null)
                 else destination.launch("Changting_${System.currentTimeMillis()}")
             }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)

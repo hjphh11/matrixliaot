@@ -1,5 +1,12 @@
 package ink.qingwu.changting.ui
 
+import kotlinx.collections.immutable.toImmutableList
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
+import ui.feice.mochi.basic.MochiEditMenuItem
+import ui.feice.mochi.basic.MochiEditMenu
+import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiMessageBubble
 import ui.feice.mochi.basic.MochiMessageBubbleDefaults
 import androidx.compose.material3.LocalContentColor
@@ -75,7 +82,7 @@ internal fun ReplyBar(quote: Quote, close: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         QuotePreview(quote, Modifier.weight(1f))
-        IconButton(onClick = close) { Icon(Icons.Outlined.Close, "取消引用", tint = WeColors.TextSecondary) }
+        AppIconButton(onClick = close) { Icon(Icons.Outlined.Close, "取消引用", tint = WeColors.TextSecondary) }
     }
 }
 
@@ -84,6 +91,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
     var menu by remember(m.eventId) { mutableStateOf(false) }
     val photo = m.kind == "image"
     val caption = photo && m.filename != null && m.body != m.filename
+    val anchor = remember(m.eventId) { mutableStateOf(Rect.Zero) }
     val hold = { if (!selecting) menu = true }
     val framed = !photo || caption
     var detail by remember { mutableStateOf(false) }
@@ -91,40 +99,34 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
     val play = if (m.kind == "audio") rememberVoicePlayer { playing = it } else null
     if (detail) BundleDialog(m, image) { detail = false }
     Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-        val colors = MochiMessageBubbleDefaults.colors(mine)
-        MochiMessageBubble(
-            outgoing = mine,
-            colors = colors,
-            contentPadding = if (framed) MochiMessageBubbleDefaults.ContentPadding else PaddingValues(0.dp),
-            modifier = Modifier
-                .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
-                    onClickLabel = if (photo) "查看大图" else null,
-                    onClick = {
-                        when {
-                            selecting -> action("多选")
-                            photo -> m.mediaUrl?.let(image)
-                            m.bundle != null -> detail = true
-                            m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
-                        }
-                    })
-        ) {
-            CompositionLocalProvider(LocalContentColor provides colors.content) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (photo) ImageBubble(m)
-                    if (m.kind == "audio") AudioBubble(m, mine, playing)
-                    else if (m.bundle != null) {
-                        Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
-                        Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Text("查看合并消息 ›", color = colors.content, fontSize = 12.sp)
-                    } else if (!photo || caption) {
-                        val text = when (m.kind) {
-                            "encrypted" -> "🔒 暂无此消息的解密密钥"
-                            "file", "video" -> fileCardText(m)
-                            "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
-                            else -> m.body.ifBlank { "[空消息]" }
-                        }
-                        Text(text, fontSize = 16.sp, lineHeight = 22.sp)
+        val gestures = Modifier
+            .onGloballyPositioned { anchor.value = it.boundsInWindow() }
+            .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
+                onClickLabel = if (photo) "查看大图" else null,
+                onClick = {
+                    when {
+                        selecting -> action("多选")
+                        photo -> m.mediaUrl?.let(image)
+                        m.bundle != null -> detail = true
+                        m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
                     }
+                })
+        BubbleFrame(mine, framed, gestures) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (photo) ImageBubble(m)
+                if (m.kind == "audio") AudioBubble(m, mine, playing)
+                else if (m.bundle != null) {
+                    Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                    Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text("查看合并消息 ›", color = LocalContentColor.current, fontSize = 12.sp)
+                } else if (!photo || caption) {
+                    val text = when (m.kind) {
+                        "encrypted" -> "🔒 暂无此消息的解密密钥"
+                        "file", "video" -> fileCardText(m)
+                        "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
+                        else -> m.body.ifBlank { "[空消息]" }
+                    }
+                    Text(text, fontSize = 16.sp, lineHeight = 22.sp)
                 }
             }
         }
@@ -152,7 +154,15 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                 if (mine && sent) add("撤回" to Icons.AutoMirrored.Outlined.Undo)
             }
             val columns = if (options.size == 5 && options.last().first == "引用") 4 else minOf(5, options.size)
-            DropdownMenu(true, { menu = false }, modifier = Modifier.width((columns * 58).dp),
+            if (useMochi) {
+                MochiEditMenu(true, { menu = false }, anchor.value, options.map { (label, icon) ->
+                    MochiEditMenuItem(label, icon = { tint -> Icon(icon, null, tint = tint) },
+                        destructive = label == "删除" || label == "撤回") {
+                        menu = false
+                        action(label)
+                    }
+                }.toImmutableList())
+            } else DropdownMenu(true, { menu = false }, modifier = Modifier.width((columns * 58).dp),
                 shape = RoundedCornerShape(8.dp), containerColor = Color(0xFF404040)) {
                 options.chunked(columns).forEachIndexed { index, row ->
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color.White.copy(.13f))
@@ -203,19 +213,20 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boo
             else close(sent > 0)
         }
     }
-    AlertDialog(onDismissRequest = { dismiss() }, title = {
+    AppDialog(onDismissRequest = { dismiss() }, title = {
         Text(if (recipient == null) "选择转发对象" else "发送给 ${recipient.name}", fontSize = 18.sp)
     }, text = {
         Column {
             if (recipient == null) {
                 Row {
                     listOf("联系人", "聊天室").forEachIndexed { i, label ->
-                        TextButton(onClick = { people = i == 0 }, modifier = Modifier.weight(1f)) {
+                        AppTextButton(onClick = { people = i == 0 }, modifier = Modifier.weight(1f)) {
                             Text(label, color = if (people == (i == 0)) WeColors.Action else WeColors.TextSecondary)
                         }
                     }
                 }
-                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索名称或 ID") })
+                if (useMochi) SearchField(query, "搜索名称或 ID") { query = it }
+                else OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索名称或 ID") })
                 if (choices.isEmpty()) Text("暂无匹配对象", Modifier.padding(16.dp))
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     items(choices) { item ->
@@ -237,7 +248,7 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boo
             }
         }
     }, confirmButton = {
-        if (recipient != null) TextButton(enabled = !busy, onClick = {
+        if (recipient != null) AppTextButton(enabled = !busy, onClick = {
             busy = true
             error = null
             scope.launch {
@@ -258,7 +269,7 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boo
             }
         }) { Text(if (error == null) "发送" else "重试") }
     }, dismissButton = {
-        TextButton(enabled = !busy, onClick = { dismiss() }) { Text(if (recipient != null && sent == 0) "返回" else "取消") }
+        AppTextButton(enabled = !busy, onClick = { dismiss() }) { Text(if (recipient != null && sent == 0) "返回" else "取消") }
     })
 }
 
@@ -288,13 +299,15 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
         }
         return
     }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = { if (!busy) close(false) },
         title = { Text(if (action == "编辑" && photo) "编辑图片说明" else "${action}消息", fontSize = 18.sp) },
         text = {
             Column {
                 when (action) {
-                    "编辑" -> OutlinedTextField(text, { text = it; error = null }, enabled = !busy,
+                    "编辑" -> if (useMochi) MochiTextField(text, { text = it; error = null }, Modifier.fillMaxWidth(),
+                        placeholder = if (photo) "输入图片说明" else "输入消息", enabled = !busy, singleLine = false)
+                    else OutlinedTextField(text, { text = it; error = null }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth(), maxLines = 6, placeholder = { Text(if (photo) "输入图片说明" else "输入消息") })
                     "撤回" -> Text("将向服务器请求撤回，其他成员可能已经看过或保存了这条消息。")
                     else -> Text("仅从本机删除这条消息，其他成员仍可查看。")
@@ -303,7 +316,7 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && (action != "编辑" || (text.isNotBlank() && text.trim() != initial)), onClick = {
+            AppTextButton(enabled = !busy && (action != "编辑" || (text.isNotBlank() && text.trim() != initial)), onClick = {
                 busy = true
                 scope.launch {
                     try {
@@ -319,7 +332,26 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
             }) { Text(if (busy) "处理中…" else if (action == "编辑") "保存" else action,
                 color = if (action == "编辑") WeColors.Action else WeColors.ErrorText) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = { close(false) }) { Text("取消") } },
+        dismissButton = { AppTextButton(enabled = !busy, onClick = { close(false) }) { Text("取消") } },
         containerColor = WeColors.ListBg
     )
+}
+
+@Composable
+private fun BubbleFrame(mine: Boolean, framed: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    if (useMochi) {
+        val colors = MochiMessageBubbleDefaults.colors(mine)
+        MochiMessageBubble(
+            outgoing = mine, colors = colors, modifier = modifier,
+            contentPadding = if (framed) MochiMessageBubbleDefaults.ContentPadding else PaddingValues(0.dp)
+        ) {
+            CompositionLocalProvider(LocalContentColor provides colors.content, content = content)
+        }
+    } else {
+        val background = if (!framed) Color.Transparent else if (mine) Color(0xFF95EC69) else Color.White
+        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(background).then(modifier)
+            .padding(if (framed) PaddingValues(horizontal = 12.dp, vertical = 9.dp) else PaddingValues(0.dp))) {
+            content()
+        }
+    }
 }

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
 /** Keep both pages at the viewport size while Compose animates the navigation change. */
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 internal fun <T> PageTransition(
     target: T,
@@ -17,10 +18,15 @@ internal fun <T> PageTransition(
         targetState = target,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val direction = depth(targetState).compareTo(depth(initialState))
-            val enter = slideInHorizontally(tween(230)) { direction * it / 5 } + fadeIn(tween(190))
-            val exit = slideOutHorizontally(tween(180)) { -direction * it / 9 } + fadeOut(tween(145))
-            (enter togetherWith exit).using(null)
+            // 让下层页面保持不透明，避免两层同时淡出露出窗口底色。
+            val forward = depth(targetState) >= depth(initialState)
+            if (forward) {
+                (slideInHorizontally(tween(240)) { it } togetherWith ExitTransition.KeepUntilTransitionsFinished)
+                    .using(null)
+            } else {
+                (EnterTransition.None togetherWith slideOutHorizontally(tween(240)) { it })
+                    .apply { targetContentZIndex = -1f }.using(null)
+            }
         },
         label = "page"
     ) { page -> content(page) }

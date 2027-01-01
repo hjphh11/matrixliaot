@@ -1,12 +1,12 @@
 package ink.qingwu.changting
 
+import ink.qingwu.changting.ui.WeColors
+import androidx.compose.foundation.background
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -19,7 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ink.qingwu.changting.ui.ChangtingTheme
 import ink.qingwu.changting.ui.ChatScreen
@@ -43,10 +42,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalRepo provides repo) {
                 ChangtingTheme {
-                    val signedIn by repo.session.collectAsStateWithLifecycle()
-                    val opacity = remember(signedIn != null) { Animatable(0f) }
-                    LaunchedEffect(opacity) { opacity.animateTo(1f, tween(185)) }
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }) {
+                    Box(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
                         ChangtingRoot(pendingRoom)
                         ink.qingwu.changting.ui.StartupUpdateDialog()
                     }

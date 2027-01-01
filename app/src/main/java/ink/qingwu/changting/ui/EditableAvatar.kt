@@ -63,7 +63,7 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (room == null) "头像" else "群头像", Modifier.weight(1f), fontSize = 16.sp)
         WeAvatar(if (room == null) session.avatarUrl else room.avatarUrl, room?.name ?: session.displayName ?: "我", 44.dp, corner = 6.dp)
-        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        if (busy) AppSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
         else Text(" ›", color = WeColors.TextHint, fontSize = 24.sp)
     }
     preview?.let { bitmap ->
@@ -73,7 +73,7 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
         val x = (center.x - side / 2f).toInt().coerceIn(0, bitmap.width - side)
         val y = (center.y - side / 2f).toInt().coerceIn(0, bitmap.height - side)
         val crop = android.graphics.Rect(x, y, x + side, y + side)
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { if (!busy) preview = null },
             title = { Text("更换头像", fontSize = 18.sp) },
             text = {
@@ -97,9 +97,9 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
                     Text("双指缩放，拖动调整头像位置", color = WeColors.TextSecondary)
                 }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { preview = null }) { Text("取消") } },
+            dismissButton = { AppTextButton(enabled = !busy, onClick = { preview = null }) { Text("取消") } },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = {
+                AppTextButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {

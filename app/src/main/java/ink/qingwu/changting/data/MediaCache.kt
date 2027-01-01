@@ -73,12 +73,17 @@ internal class MediaCache(private val root: File) {
         return try { if (file.isFile) file.readBytes() else null } catch (_: IOException) { null }
     }
 
+    private fun memoryKey(url: String, kind: MediaKind, pixels: Int?) = "${kind.folder}/${pixels ?: 0}/$url"
+
+    fun cached(url: String, kind: MediaKind, pixels: Int?): ImageBitmap? =
+        memory.get(memoryKey(url, kind, pixels))
+
     suspend fun load(
         url: String, kind: MediaKind, pixels: Int?,
         fetch: suspend () -> ByteArray?, decode: (ByteArray) -> ImageBitmap?
     ): ImageBitmap? {
         val version = revision.get()
-        val key = "${kind.folder}/${pixels ?: 0}/$url"
+        val key = memoryKey(url, kind, pixels)
         memory.get(key)?.let { return it }
         return locks[key.hashCode() and 15].withLock {
             memory.get(key)?.let { return@withLock it }

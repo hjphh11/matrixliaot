@@ -33,6 +33,7 @@ internal fun formatBytes(bytes: Long): String {
 
 @Composable
 internal fun SettingsLink(icon: ImageVector, title: String, value: String, onClick: () -> Unit) {
+    if (!useMochi) return OriginalSettingsLink(icon, title, value, onClick)
     MochiListRow(
         title = title,
         value = value,
@@ -54,7 +55,7 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
     var feedback by remember { mutableStateOf<String?>(null) }
     if (usage == null) {
         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            AppSpinner()
         }
         return
     }
@@ -93,13 +94,13 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
 
     confirm?.let { kind ->
         val name = if (kind == MediaKind.IMAGE) "聊天图片" else "头像"
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { confirm = null },
             title = { Text("清理${name}缓存？", fontSize = 18.sp) },
             text = { Text("再次查看时需要联网下载。聊天记录和待发送的图片会保留。") },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
+            dismissButton = { AppTextButton(onClick = { confirm = null }) { Text("取消") } },
             confirmButton = {
-                TextButton(onClick = {
+                AppTextButton(onClick = {
                     confirm = null
                     clearing = true
                     scope.launch {
@@ -119,6 +120,15 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
 
 @Composable
 private fun StorageRow(title: String, bytes: Long, color: Color, enabled: Boolean = true, clear: (() -> Unit)? = null) {
+    if (useMochi) {
+        MochiListRow(
+            title = title, value = formatBytes(bytes), leading = { Spacer(Modifier.size(9.dp).background(color, CircleShape)) },
+            trailing = if (clear == null) null else ({
+                AppTextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }
+            })
+        )
+        return
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(9.dp).background(color, CircleShape))
@@ -126,7 +136,7 @@ private fun StorageRow(title: String, bytes: Long, color: Color, enabled: Boolea
         Text(title, Modifier.weight(1f), fontSize = 15.sp)
         Text(formatBytes(bytes), fontSize = 14.sp, color = WeColors.TextSecondary)
         if (clear != null) {
-            TextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }
+            AppTextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }
         }
     }
 }

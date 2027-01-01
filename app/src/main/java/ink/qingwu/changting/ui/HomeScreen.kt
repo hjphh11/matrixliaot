@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.ui.unit.dp
 import ui.feice.mochi.effect.glass.rememberMochiBackdrop
 import ui.feice.mochi.effect.glass.mochiBackdropSource
 import ui.feice.mochi.effect.glass.MochiBackdrop
@@ -10,8 +11,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,12 +23,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,7 +80,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     }
 
     if (showBatteryAsk) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showBatteryAsk = false },
             title = { Text("允许在后台接收消息", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
             text = {
@@ -93,13 +90,13 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                AppTextButton(onClick = {
                     showBatteryAsk = false
                     openBatteryWhitelistSettings(context)
                 }) { Text("去设置", color = WeColors.Action, fontWeight = FontWeight.Medium) }
             },
             dismissButton = {
-                TextButton(onClick = { showBatteryAsk = false }) { Text("暂不", color = WeColors.TextSecondary) }
+                AppTextButton(onClick = { showBatteryAsk = false }) { Text("暂不", color = WeColors.TextSecondary) }
             },
             containerColor = WeColors.ListBg
         )
@@ -117,7 +114,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     }
 
     val tabState = rememberSaveableStateHolder()
-    val backdrop = rememberMochiBackdrop()
+    val backdrop = if (useMochi) rememberMochiBackdrop() else null
     Scaffold(
         containerColor = WeColors.ListBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -125,13 +122,11 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         bottomBar = { WeBottomBar(backdrop, selected = tab, unread = unread, onSelect = { tab = it }) }
     ) { padding ->
         Box(Modifier.fillMaxSize().mochiBackdropSource(backdrop).background(WeColors.ListBg)) {
-            Crossfade(targetState = tab, animationSpec = tween(155), label = "homeTab") { visible ->
-                tabState.SaveableStateProvider(visible) {
-                    when (visible) {
-                        0 -> ChatsTab(onOpenRoom, onAction, padding)
-                        1 -> ContactsTab(onOpenRoom, padding)
-                        else -> MeTab(padding)
-                    }
+            tabState.SaveableStateProvider(tab) {
+                when (tab) {
+                    0 -> ChatsTab(onOpenRoom, onAction, padding)
+                    1 -> ContactsTab(onOpenRoom, padding)
+                    else -> MeTab(padding)
                 }
             }
         }
@@ -139,7 +134,11 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
 }
 
 @Composable
-private fun WeBottomBar(backdrop: MochiBackdrop, selected: Int, unread: Int, onSelect: (Int) -> Unit) {
+private fun WeBottomBar(backdrop: MochiBackdrop?, selected: Int, unread: Int, onSelect: (Int) -> Unit) {
+    if (!useMochi) {
+        OriginalBottomBar(selected, unread, onSelect)
+        return
+    }
     val items = remember(unread) {
         persistentListOf(
             MochiTabItem("消息", Icons.Outlined.ChatBubbleOutline, Icons.Filled.ChatBubble, unreadLabel(unread)),
@@ -147,5 +146,5 @@ private fun WeBottomBar(backdrop: MochiBackdrop, selected: Int, unread: Int, onS
             MochiTabItem("我", Icons.Outlined.Person, Icons.Filled.Person)
         )
     }
-    MochiTabBar(selectedIndex = selected, onSelect = onSelect, items = items, backdrop = backdrop)
+    MochiTabBar(modifier = Modifier.padding(bottom = 10.dp), selectedIndex = selected, onSelect = onSelect, items = items, backdrop = backdrop)
 }

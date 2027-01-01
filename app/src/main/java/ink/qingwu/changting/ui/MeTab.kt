@@ -1,8 +1,18 @@
 package ink.qingwu.changting.ui
 
+import kotlinx.collections.immutable.persistentListOf
+import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiConfirmationDialog
+import ui.feice.mochi.list.MochiListLeadingStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListButton
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.layout.PaddingValues
 import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.basic.MochiSwitch
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -33,9 +43,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,48 +112,72 @@ fun MeTab(contentPadding: PaddingValues) {
                     SettingsPage.MAIN -> {
                         Spacer(Modifier.height(12.dp))
 
-                        Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { page = SettingsPage.PROFILE }
-                            .padding(horizontal = 18.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                            WeAvatar(s.avatarUrl, s.displayName ?: s.userId, 64.dp, corner = 9.dp)
-                            Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = s.displayName?.takeIf { it.isNotBlank() } ?: mxidLocalpart(s.userId),
-                                    fontSize = 20.sp, fontWeight = FontWeight.Medium, color = WeColors.TextPrimary
+                        if (useMochi) {
+                            SettingsGroup {
+                                val name = s.displayName?.takeIf { it.isNotBlank() } ?: mxidLocalpart(s.userId)
+                                MochiListRow(
+                                    title = name, subtitle = "长亭号：${s.userId}\n设备：${s.deviceId.ifBlank { "未知" }}",
+                                    leading = { WeAvatar(s.avatarUrl, name, 54.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 54.dp,
+                                    chevron = true, onClick = { page = SettingsPage.PROFILE }
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text("长亭号：${s.userId}", fontSize = 13.sp, color = WeColors.TextSecondary)
-                                Spacer(Modifier.height(2.dp))
-                                Text("设备：${s.deviceId.ifBlank { "未知" }}", fontSize = 12.sp, color = WeColors.TextHint)
                             }
-                            Text("›", color = WeColors.TextHint, fontSize = 26.sp)
+                        } else {
+                            Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { page = SettingsPage.PROFILE }
+                                .padding(horizontal = 18.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                                WeAvatar(s.avatarUrl, s.displayName ?: s.userId, 64.dp, corner = 9.dp)
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.displayName?.takeIf { it.isNotBlank() } ?: mxidLocalpart(s.userId),
+                                        fontSize = 20.sp, fontWeight = FontWeight.Medium, color = WeColors.TextPrimary
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("长亭号：${s.userId}", fontSize = 13.sp, color = WeColors.TextSecondary)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("设备：${s.deviceId.ifBlank { "未知" }}", fontSize = 12.sp, color = WeColors.TextHint)
+                                }
+                                Text("›", color = WeColors.TextHint, fontSize = 26.sp)
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
-                        MochiListSection(Modifier.padding(horizontal = 16.dp)) {
+                        SettingsGroup {
+                            SettingsLink(Icons.Outlined.Palette, SettingsPage.APPEARANCE.title, LocalAppearance.current.label) {
+                                page = SettingsPage.APPEARANCE
+                            }
+                            if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Notifications, SettingsPage.NOTIFICATIONS.title,
                                 when { !pushEnabled -> "已关闭"; !notifAllowed -> "未授权"; else -> "已开启" }
                             ) { page = SettingsPage.NOTIFICATIONS }
+                            if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Storage, SettingsPage.STORAGE.title,
                                 usage?.let { formatBytes(it.totalBytes) } ?: "计算中…"
                             ) { page = SettingsPage.STORAGE }
                         }
                         Spacer(Modifier.height(10.dp))
-                        MochiListSection(Modifier.padding(horizontal = 16.dp)) {
+                        SettingsGroup {
                             SettingsLink(Icons.Outlined.Sync, SettingsPage.SYNC.title,
                                 when { sync.error != null -> "正在重连"; sync.connected -> "在线"; else -> "连接中" }
                             ) { page = SettingsPage.SYNC }
+                            if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Dns, SettingsPage.SERVER.title, s.profile.serverName) {
                                 page = SettingsPage.SERVER
                             }
+                            if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.SystemUpdate, SettingsPage.UPDATE.title,
                                 "当前版本 " + ink.qingwu.changting.BuildConfig.VERSION_NAME) { page = SettingsPage.UPDATE }
                         }
                         Spacer(Modifier.height(18.dp))
-                        Box(
-                            Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { confirmLogout = true }.padding(vertical = 15.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("退出登录", fontSize = 16.sp, color = WeColors.ErrorText)
+                        if (useMochi) {
+                            SettingsGroup {
+                                MochiListButton("退出登录", { confirmLogout = true }, destructive = true, centered = true)
+                            }
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { confirmLogout = true }.padding(vertical = 15.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("退出登录", fontSize = 16.sp, color = WeColors.ErrorText)
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -156,6 +188,7 @@ fun MeTab(contentPadding: PaddingValues) {
                         )
                         Spacer(Modifier.height(8.dp))
                     }
+                    SettingsPage.APPEARANCE -> AppearanceSettings()
                     SettingsPage.UPDATE -> UpdateSettings()
                     SettingsPage.STORAGE -> StorageSettings(usage) { usage = it }
                     SettingsPage.NOTIFICATIONS -> {
@@ -171,7 +204,7 @@ fun MeTab(contentPadding: PaddingValues) {
                                     Text("退到后台也保持连接，新消息弹出系统通知", fontSize = 12.sp, color = WeColors.TextSecondary)
                                 }
                                 Spacer(Modifier.width(12.dp))
-                                MochiSwitch(
+                                AppSwitch(
                                     checked = pushEnabled,
                                     onCheckedChange = { checked ->
                                         if (checked && Build.VERSION.SDK_INT >= 33 &&
@@ -347,18 +380,27 @@ fun MeTab(contentPadding: PaddingValues) {
     }
 
     if (confirmLogout) {
-        AlertDialog(
+        if (useMochi) {
+            MochiConfirmationDialog(
+                visible = true, onDismissRequest = { confirmLogout = false }, title = "退出登录",
+                message = "退出会清除本机记录、缓存和加密密钥。服务器记录会保留，但重新登录后可能无法解密旧消息。",
+                actions = persistentListOf(
+                    MochiDialogAction("退出", MochiDialogActionRole.Destructive) { repo.logout() },
+                    MochiDialogAction("取消", MochiDialogActionRole.Cancel)
+                )
+            )
+        } else AppDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("退出登录", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
             text = { Text("退出会清除本机记录、缓存和加密密钥。服务器记录会保留，但重新登录后可能无法解密旧消息。", fontSize = 14.sp, color = WeColors.TextSecondary) },
             confirmButton = {
-                TextButton(onClick = {
+                AppTextButton(onClick = {
                     confirmLogout = false
                     repo.logout()
                 }) { Text("退出", color = WeColors.ErrorText, fontWeight = FontWeight.Medium) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("取消", color = WeColors.TextSecondary) }
+                AppTextButton(onClick = { confirmLogout = false }) { Text("取消", color = WeColors.TextSecondary) }
             },
             containerColor = WeColors.ListBg
         )
@@ -376,6 +418,10 @@ private fun openNotificationSettings(context: Context) {
 
 @Composable
 private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.TextSecondary) {
+    if (useMochi) {
+        MochiListRow(title = label, trailing = { Text(value, fontSize = 14.sp, color = valueColor, textAlign = TextAlign.End) })
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -388,5 +434,37 @@ private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.T
     }
 }
 private enum class SettingsPage(val title: String) {
-    MAIN("设置"), PROFILE("个人资料"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
+    MAIN("设置"), APPEARANCE("界面外观"), PROFILE("个人资料"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
+}
+
+@Composable
+private fun SettingsGroup(content: @Composable () -> Unit) {
+    if (useMochi) MochiListSection(Modifier.padding(horizontal = 16.dp), content = content)
+    else Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) { content() }
+}
+
+@Composable
+private fun AppearanceSettings() {
+    val current = LocalAppearance.current
+    val select = LocalSelectAppearance.current
+    Spacer(Modifier.height(16.dp))
+    SettingsGroup {
+        Appearance.entries.forEach { appearance ->
+            val selected = current == appearance
+            val choose = { select(appearance) }
+            if (useMochi) {
+                MochiListRow(title = appearance.label, checked = selected, onClick = choose,
+                    selected = selected, role = Role.RadioButton)
+            } else {
+                Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = choose)
+                    .padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(appearance.label, Modifier.weight(1f), color = WeColors.TextPrimary)
+                    RadioButton(selected, null)
+                }
+                if (appearance == Appearance.ORIGINAL) WeDivider(16.dp)
+            }
+        }
+    }
+    Text("原版使用浅色界面。Mochi iOS 跟随系统切换浅色和深色。", Modifier.padding(20.dp),
+        color = WeColors.TextSecondary, fontSize = 13.sp)
 }

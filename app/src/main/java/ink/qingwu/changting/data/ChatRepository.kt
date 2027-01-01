@@ -2003,6 +2003,9 @@ class ChatRepository(context: Context) {
         media?.clear(kind) == true
     }
 
+    internal fun cachedImage(url: String?, thumbPx: Int?, kind: MediaKind): ImageBitmap? =
+        url?.let { media?.cached(it, kind, thumbPx) }
+
     suspend fun loadImage(url: String?, thumbPx: Int? = null, kind: MediaKind = MediaKind.IMAGE): ImageBitmap? {
         if (url.isNullOrBlank()) return null
         val cache = media ?: return null

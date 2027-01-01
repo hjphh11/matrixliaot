@@ -1,5 +1,8 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.runtime.remember
+import ui.feice.mochi.list.MochiListSectionHeader
+import ui.feice.mochi.basic.MochiAvatar
 import ui.feice.mochi.basic.MochiHorizontalDivider
 import ui.feice.mochi.basic.MochiBadge
 import ui.feice.mochi.navigation.MochiTitleBar
@@ -75,7 +78,9 @@ private data class MediaState(val bitmap: ImageBitmap? = null, val loading: Bool
 private fun rememberMedia(url: String?, thumbPx: Int?, kind: MediaKind = MediaKind.IMAGE): MediaState {
     val repo = LocalRepo.current
     return key(url, thumbPx, kind) {
-        val state by produceState(MediaState()) {
+        val initial = remember(repo, url, thumbPx, kind) { repo.cachedImage(url, thumbPx, kind) }
+        val state by produceState(MediaState(initial, loading = initial == null)) {
+            if (initial != null) return@produceState
             val offline = !repo.syncState.value.connected
             val bitmap = repo.loadImage(url, thumbPx, kind)
             value = MediaState(bitmap, loading = false)
@@ -108,6 +113,18 @@ fun WeAvatar(
     corner: Dp = 6.dp
 ) {
     val state = rememberMedia(url, 160, MediaKind.AVATAR)
+    if (useMochi) {
+        val bitmap = state.bitmap
+        if (bitmap == null) {
+            val label = name.trim().ifBlank { "聊" }
+            MochiAvatar(label.substring(0, label.offsetByCodePoints(0, 1)), modifier, size)
+        } else {
+            MochiAvatar(modifier, size) {
+                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        return
+    }
     Box(
         modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(avatarColor(name)),
         contentAlignment = Alignment.Center
@@ -131,8 +148,13 @@ fun WeTopBar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    wideActions: Boolean = false,
     right: (@Composable RowScope.() -> Unit)? = null
 ) {
+    if (!useMochi) {
+        OriginalTopBar(title, subtitle, onBack, wideActions, right ?: {})
+        return
+    }
     MochiTitleBar(
         title = title,
         subtitle = subtitle,
@@ -149,7 +171,7 @@ internal fun unreadLabel(count: Int): String? = when {
 
 @Composable
 fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
-    MochiBadge(unreadLabel(count), modifier)
+    if (useMochi) MochiBadge(unreadLabel(count), modifier) else OriginalBadge(count, modifier)
 }
 
 @Composable
@@ -159,11 +181,15 @@ fun RedDot(modifier: Modifier = Modifier) {
 
 @Composable
 fun WeDivider(indent: Dp = 0.dp) {
-    MochiHorizontalDivider(Modifier.padding(start = indent))
+    if (useMochi) MochiHorizontalDivider(Modifier.padding(start = indent)) else OriginalDivider(indent)
 }
 
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    if (useMochi) {
+        MochiListSectionHeader(text, modifier.padding(horizontal = 16.dp))
+        return
+    }
     Text(
         text = text,
         color = WeColors.TextSecondary,

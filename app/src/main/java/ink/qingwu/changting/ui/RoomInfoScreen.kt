@@ -1,6 +1,7 @@
 package ink.qingwu.changting.ui
 
-import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.MochiListButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.text.style.TextAlign
 import ink.qingwu.changting.data.RoomAccess
@@ -21,10 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,10 +70,10 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     target?.let { person ->
         val enable = (rights?.level(person.userId) ?: 0) < 50
         val action = if (enable) "设为管理员" else "取消管理员"
-        AlertDialog(onDismissRequest = { if (!changing) target = null }, title = { Text(action) },
+        AppDialog(onDismissRequest = { if (!changing) target = null }, title = { Text(action) },
             text = { Text("${person.displayName}（${person.userId}）\n" +
                 if (enable) "将授予 50 级权限，具体操作由房间规则决定。" else "将恢复房间默认权限。") },
-            confirmButton = { TextButton(enabled = !changing, onClick = {
+            confirmButton = { AppTextButton(enabled = !changing, onClick = {
                 changing = true
                 scope.launch {
                     try {
@@ -85,7 +83,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                     finally { target = null; changing = false }
                 }
             }) { Text("确认") } },
-            dismissButton = { TextButton({ target = null }, enabled = !changing) { Text("取消") } })
+            dismissButton = { AppTextButton({ target = null }, enabled = !changing) { Text("取消") } })
     }
     var loading by remember { mutableStateOf(true) }
     var memberError by remember { mutableStateOf<String?>(null) }
@@ -126,10 +124,10 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     fun closeMembers() { searchMembers = false; allMembers = false; query = "" }
     BackHandler { if (allMembers) closeMembers() else onBack() }
     if (searchHistory) HistorySearch(roomId, { searchHistory = false }) { locate(it.eventId) }
-    if (encrypt) AlertDialog(onDismissRequest = { if (!changing) encrypt = false },
+    if (encrypt) AppDialog(onDismissRequest = { if (!changing) encrypt = false },
         title = { Text("启用端到端加密？") },
         text = { Text("开启后无法关闭，仅保护以后的消息。未验证的成员设备也可收到密钥。此版本不支持密钥备份，退出登录或换机可能无法再读取历史消息。") },
-        confirmButton = { TextButton(enabled = !changing, onClick = {
+        confirmButton = { AppTextButton(enabled = !changing, onClick = {
             changing = true
             scope.launch {
                 try { repo.enableEncryption(roomId) }
@@ -137,15 +135,15 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 finally { encrypt = false; changing = false }
             }
         }) { Text("确认开启") } },
-        dismissButton = { TextButton({ encrypt = false }, enabled = !changing) { Text("取消") } })
+        dismissButton = { AppTextButton({ encrypt = false }, enabled = !changing) { Text("取消") } })
     person?.let { m ->
-        AlertDialog(onDismissRequest = { person = null }, title = { Text(m.displayName.ifBlank { m.userId }) },
+        AppDialog(onDismissRequest = { person = null }, title = { Text(m.displayName.ifBlank { m.userId }) },
             text = { SelectionContainer { Text(m.userId + "\n" + rights?.role(m.userId).orEmpty()) } },
             confirmButton = {
-                if (rights?.manage(self, m.userId) == true) TextButton({ person = null; target = m }) {
+                if (rights?.manage(self, m.userId) == true) AppTextButton({ person = null; target = m }) {
                     Text(if ((rights?.level(m.userId) ?: 0) >= 50) "取消管理员" else "设为管理员")
                 }
-            }, dismissButton = { TextButton({ person = null }) { Text("关闭") } })
+            }, dismissButton = { AppTextButton({ person = null }) { Text("关闭") } })
     }
     val visible = remember(members, query, rights, allMembers) {
         val filtered = members.filter { it.displayName.contains(query.trim(), true) || it.userId.contains(query.trim(), true) }
@@ -164,10 +162,10 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         leaveError?.let { Banner(it, WeColors.ErrorBg, WeColors.ErrorText) }
         LazyColumn(Modifier.fillMaxSize(), state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
             if (accessError != null) item {
-                TextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
+                AppTextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
             }
             if (loading && members.isEmpty()) item { Text("正在加载成员…", Modifier.padding(16.dp)) }
-            if (memberError != null) item { TextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
+            if (memberError != null) item { AppTextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
             if (visible.isEmpty() && query.isNotBlank()) item { Text("未找到成员", Modifier.padding(16.dp)) }
             items(visible.chunked(5)) { row ->
                 Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
@@ -188,7 +186,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             }
             if (allMembers) return@LazyColumn
             item {
-                TextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(WeColors.ListBg)) {
+                AppTextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                     Text("查看全部成员与搜索  ›", color = WeColors.TextSecondary)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -211,7 +209,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                     Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("置顶聊天", Modifier.weight(1f))
-                        MochiSwitch(room.pinned, { repo.setPinned(roomId, it) })
+                        AppSwitch(room.pinned, { repo.setPinned(roomId, it) })
                     }
                     if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
                     else if (rights?.allowed(self, "m.room.encryption") == true)
@@ -234,7 +232,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                         )
                     }
                     if (!complete) {
-                        TextButton(onClick = {
+                        AppTextButton(onClick = {
                             if (running) status = "已暂停，已保存的消息会保留"
                             running = !running
                         }) { Text(if (running) "暂停" else if (status == null) "加载全部" else "继续") }
@@ -244,14 +242,18 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             if (isGroup && room?.membership == "join") {
                 item {
                     Spacer(Modifier.height(16.dp))
-                    Box(
+                    if (useMochi && !leaving) {
+                        MochiListSection(Modifier.padding(horizontal = 16.dp)) {
+                            MochiListButton("退出群聊", { confirmLeave = true }, destructive = true, centered = true)
+                        }
+                    } else Box(
                         Modifier.fillMaxWidth().background(WeColors.ListBg)
                             .clickable(enabled = !leaving) { confirmLeave = true }
                             .padding(vertical = 15.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         if (leaving) {
-                            CircularProgressIndicator(Modifier.size(18.dp), color = WeColors.ErrorText, strokeWidth = 2.dp)
+                            AppSpinner(Modifier.size(18.dp), color = WeColors.ErrorText, strokeWidth = 2.dp)
                         } else {
                             Text("退出群聊", fontSize = 16.sp, color = WeColors.ErrorText)
                         }
@@ -263,12 +265,12 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     }
 
     if (confirmLeave) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("退出群聊", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
             text = { Text("退出后将不再接收此群聊的消息，本地缓存也会被清除。", fontSize = 14.sp, color = WeColors.TextSecondary) },
             confirmButton = {
-                TextButton(enabled = !leaving, onClick = {
+                AppTextButton(enabled = !leaving, onClick = {
                     confirmLeave = false
                     leaving = true
                     scope.launch {
@@ -279,7 +281,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 }) { Text("退出", color = WeColors.ErrorText, fontWeight = FontWeight.Medium) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) { Text("取消", color = WeColors.TextSecondary) }
+                AppTextButton(onClick = { confirmLeave = false }) { Text("取消", color = WeColors.TextSecondary) }
             },
             containerColor = WeColors.ListBg
         )

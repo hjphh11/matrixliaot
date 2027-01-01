@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,12 +35,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun SearchToggle(open: Boolean, toggle: () -> Unit) {
-    IconButton(toggle) { Icon(if (open) Icons.Outlined.Close else Icons.Outlined.Search,
+    AppIconButton(toggle) { Icon(if (open) Icons.Outlined.Close else Icons.Outlined.Search,
         if (open) "关闭搜索" else "搜索", tint = WeColors.TextPrimary) }
 }
 
 @Composable
 internal fun SearchField(value: String, hint: String, change: (String) -> Unit) {
+    if (useMochi) {
+        MochiSearchBar(value, change, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            placeholder = hint, onCancel = { change("") })
+        return
+    }
     OutlinedTextField(value, change, singleLine = true, placeholder = { Text(hint, fontSize = 14.sp) },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
 }
@@ -66,7 +73,16 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(WeColors.ListBg).imePadding()) {
             Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).background(WeColors.ChatBg, RoundedCornerShape(10.dp)).padding(10.dp),
+                if (useMochi) {
+                    MochiTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus),
+                        placeholder = "搜索", clearButton = false,
+                        leading = { Icon(Icons.Outlined.Search, null, tint = WeColors.TextHint) },
+                        trailing = if (!filtering) null else ({
+                            AppIconButton({ query = ""; category = ""; date = null }) {
+                                Icon(Icons.Outlined.Close, "清空")
+                            }
+                        }))
+                } else Row(Modifier.weight(1f).background(WeColors.ChatBg, RoundedCornerShape(10.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = WeColors.TextHint)
                     Spacer(Modifier.width(6.dp))
@@ -77,7 +93,7 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                         query = ""; category = ""; date = null
                     })
                 }
-                TextButton(dismiss) { Text("取消", color = WeColors.Link) }
+                AppTextButton(dismiss) { Text("取消", color = WeColors.Link) }
             }
             LaunchedEffect(Unit) { focus.requestFocus() }
             if (!filtering) {
@@ -87,7 +103,7 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         row.forEachIndexed { index, label ->
                             if (index > 0) VerticalDivider(Modifier.height(16.dp))
-                            TextButton(modifier = Modifier.weight(1f), onClick = {
+                            AppTextButton(modifier = Modifier.weight(1f), onClick = {
                                 if (label == "日期") {
                                     val today = LocalDate.now()
                                     android.app.DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) },
@@ -122,6 +138,7 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
 
 @Composable
 internal fun DetailRow(label: String, value: String, click: (() -> Unit)? = null) {
+    if (!useMochi) return OriginalDetailRow(label, value, click)
     MochiListRow(
         title = label,
         value = value,
@@ -144,7 +161,7 @@ internal fun EditDetail(title: String, initial: String, multiline: Boolean = fal
     Dialog(onDismissRequest = { if (!busy) editing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
             WeTopBar("修改$title", onBack = { if (!busy) editing = false }) {
-                TextButton(enabled = !busy && value.trim() != initial && (multiline || value.isNotBlank()), onClick = {
+                AppTextButton(enabled = !busy && value.trim() != initial && (multiline || value.isNotBlank()), onClick = {
                     busy = true
                     scope.launch {
                         try { save(value.trim()); editing = false }
@@ -153,7 +170,9 @@ internal fun EditDetail(title: String, initial: String, multiline: Boolean = fal
                     }
                 }) { Text(if (busy) "保存中" else "完成") }
             }
-            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
+            if (useMochi) MochiTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
+                singleLine = !multiline, enabled = !busy, maxLines = if (multiline) 12 else 1)
+            else OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
                 singleLine = !multiline, enabled = !busy, minLines = if (multiline) 4 else 1)
             error?.let { Text(it, color = WeColors.ErrorText, modifier = Modifier.padding(16.dp)) }
         }
@@ -171,10 +190,10 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("清理本机聊天记录") }, text = {
+    AppDialog(onDismissRequest = { if (!busy) close() }, title = { Text("清理本机聊天记录") }, text = {
         Column {
             if (counts == null) Text("正在统计…") else if (ids.isEmpty()) Text("没有可清理的记录")
-            else TextButton({ selected = if (selected == ids) emptySet() else ids.toSet() }) {
+            else AppTextButton({ selected = if (selected == ids) emptySet() else ids.toSet() }) {
                 Text(if (selected == ids) "取消全选" else "全选")
             }
             LazyColumn(Modifier.heightIn(max = 340.dp)) {
@@ -182,7 +201,7 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
                     val room = rooms.find { it.roomId == id }
                     Row(Modifier.fillMaxWidth().clickable { selected = if (id in selected) selected - id else selected + id }
                         .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(id in selected, null)
+                        AppCheckbox(id in selected, null)
                         Column(Modifier.padding(start = 10.dp)) {
                             Text(room?.name?.ifBlank { id } ?: id, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${counts?.get(id)} 条 · $id", fontSize = 11.sp, color = WeColors.TextSecondary, maxLines = 1)
@@ -192,12 +211,12 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
             }
         }
     }, confirmButton = {
-        TextButton({ confirm = true }, enabled = selected.isNotEmpty()) { Text("删除（${selected.size}）") }
-    }, dismissButton = { TextButton(close) { Text("取消") } })
-    if (confirm) AlertDialog(onDismissRequest = { if (!busy) confirm = false },
+        AppTextButton({ confirm = true }, enabled = selected.isNotEmpty()) { Text("删除（${selected.size}）") }
+    }, dismissButton = { AppTextButton(close) { Text("取消") } })
+    if (confirm) AppDialog(onDismissRequest = { if (!busy) confirm = false },
         title = { Text("删除所选 ${selected.size} 个聊天的本机记录？") },
         text = { Text(error ?: "聊天和服务器记录会保留。本机记录将被清除，可重新加载服务器仍保存的消息。") },
-        confirmButton = { TextButton(enabled = !busy, onClick = {
+        confirmButton = { AppTextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
                 try { repo.clearHistories(selected); changed(repo.storageUsage()); close() }
@@ -205,7 +224,7 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
                 finally { busy = false }
             }
         }) { Text("确认删除", color = WeColors.ErrorText) } },
-        dismissButton = { TextButton({ confirm = false }, enabled = !busy) { Text("取消") } })
+        dismissButton = { AppTextButton({ confirm = false }, enabled = !busy) { Text("取消") } })
 }
 
 @Composable
@@ -221,6 +240,6 @@ internal fun PinStrip(room: String, ids: List<String>, messages: Map<String, Mes
                     maxLines = if (expanded) 5 else 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开 ${ids.size}") }
+        AppTextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开 ${ids.size}") }
     }
 }

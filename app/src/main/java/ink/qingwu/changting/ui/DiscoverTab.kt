@@ -1,5 +1,8 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.basic.MochiTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -24,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -105,7 +107,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                 contentAlignment = Alignment.Center
             ) {
                 if (dir.loading) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = WeColors.Green, strokeWidth = 2.dp)
+                    AppSpinner(Modifier.size(16.dp), color = WeColors.Green, strokeWidth = 2.dp)
                 } else {
                     Icon(Icons.Outlined.Refresh, contentDescription = "刷新", tint = WeColors.TextSecondary, modifier = Modifier.size(20.dp))
                 }
@@ -129,7 +131,12 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                     Text("输入以 # 开头的房间别名或以 ! 开头的房间 ID", fontSize = 12.sp, color = WeColors.TextSecondary)
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        BasicTextField(
+                        if (useMochi) MochiTextField(
+                            joinInput, { joinInput = it; joinError = null }, Modifier.weight(1f),
+                            placeholder = "房间 ID 或别名", enabled = joiningId == null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { joinById() })
+                        ) else BasicTextField(
                             value = joinInput,
                             onValueChange = { joinInput = it; joinError = null },
                             singleLine = true,
@@ -152,7 +159,11 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                             }
                         )
                         Spacer(Modifier.width(10.dp))
-                        Box(
+                        if (useMochi) {
+                            AppButton(::joinById, enabled = joiningId == null) {
+                                if (joiningId == "input") AppSpinner(color = Color.White) else Text("加入")
+                            }
+                        } else Box(
                             Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(5.dp))
@@ -162,7 +173,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                             contentAlignment = Alignment.Center
                         ) {
                             if (joiningId == "input") {
-                                CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                AppSpinner(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                             } else {
                                 Text("加入", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             }
@@ -239,6 +250,19 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
 
 @Composable
 private fun DirectoryRow(r: PublicRoom, joined: Boolean, busy: Boolean, enabled: Boolean, onAction: () -> Unit) {
+    if (useMochi) {
+        MochiListRow(
+            title = r.name,
+            subtitle = listOfNotNull(r.topic.takeIf { it.isNotBlank() }, "${r.members} 人", r.alias).joinToString(" · "),
+            leading = { WeAvatar(r.avatarUrl, r.name, 44.dp) }, leadingStyle = MochiListLeadingStyle.Tile,
+            leadingSize = 44.dp, trailing = {
+                AppButton(onAction, enabled = enabled) {
+                    if (busy) AppSpinner(color = Color.White) else Text(if (joined) "进入" else "加入")
+                }
+            }
+        )
+        return
+    }
     Row(
         Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -267,7 +291,7 @@ private fun DirectoryRow(r: PublicRoom, joined: Boolean, busy: Boolean, enabled:
             contentAlignment = Alignment.Center
         ) {
             if (busy) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                AppSpinner(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
             } else {
                 Text(if (joined) "进入" else "加入", fontSize = 13.sp, color = if (joined) WeColors.TextSecondary else Color.White)
             }

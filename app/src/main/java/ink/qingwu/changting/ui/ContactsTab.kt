@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.activity.compose.BackHandler
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -95,6 +96,14 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
 
 @Composable
 private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    if (useMochi) {
+        MochiListRow(
+            title = c.displayName, subtitle = c.userId, enabled = enabled, loading = busy,
+            value = if (c.directRoomId != null) "继续聊" else "发消息",
+            leading = { WeAvatar(c.avatarUrl, c.displayName, 44.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 44.dp, onClick = onClick
+        )
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -114,7 +123,7 @@ private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () 
         }
         Spacer(Modifier.width(8.dp))
         if (busy) {
-            CircularProgressIndicator(Modifier.size(18.dp), color = WeColors.Green, strokeWidth = 2.dp)
+            AppSpinner(Modifier.size(18.dp), color = WeColors.Green, strokeWidth = 2.dp)
         } else {
             Text(
                 text = if (c.directRoomId != null) "继续聊" else "发消息",

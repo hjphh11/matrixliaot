@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiProgressBar
+import ui.feice.mochi.basic.MochiRadioButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.draw.clip
@@ -41,7 +43,7 @@ fun StartupUpdateDialog() {
         Surface(shape = RoundedCornerShape(16.dp), color = WeColors.ListBg) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 UpdateSettings(checkOnOpen = false)
-                TextButton(onClick = { updates.startupPrompt.value = false }, modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
+                AppTextButton(onClick = { updates.startupPrompt.value = false }, modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
                     Text("稍后再说")
                 }
             }
@@ -107,7 +109,7 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         val accent = if (state.error == null) WeColors.Action else WeColors.ErrorText
         Box(Modifier.size(64.dp).background(accent.copy(alpha = .09f), RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center) {
-            if (state.busy && release == null) CircularProgressIndicator(Modifier.size(30.dp), color = accent, strokeWidth = 3.dp)
+            if (state.busy && release == null) AppSpinner(Modifier.size(30.dp), color = accent, strokeWidth = 3.dp)
             else Icon(when {
                 state.error != null -> Icons.Outlined.ErrorOutline
                 state.ready != null -> Icons.Outlined.InstallMobile
@@ -129,13 +131,14 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
             Spacer(Modifier.height(12.dp))
             if (state.busy) {
                 val fraction = state.received.toFloat() / release.size
-                LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth())
+                if (useMochi) MochiProgressBar(fraction, Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth())
                 Text("${(fraction * 100).toInt()}%", color = WeColors.TextSecondary)
             }
         }
         (state.error ?: message)?.let { Text(it, Modifier.padding(top = 12.dp), color = WeColors.ErrorText, fontSize = 14.sp) }
         Spacer(Modifier.height(16.dp))
-        Button(enabled = !verifying, colors = ButtonDefaults.buttonColors(containerColor = WeColors.Action), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        AppButton(enabled = !verifying, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             onClick = {
                 message = null
                 when {
@@ -171,7 +174,8 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
                     null, tint = if (selected) WeColors.Action else WeColors.TextSecondary)
                 Spacer(Modifier.width(12.dp))
                 Text(source.title, Modifier.weight(1f), fontSize = 16.sp)
-                RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
+                if (useMochi) MochiRadioButton(selected, null, enabled = !state.busy && !verifying)
+                else RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
             }
             if (source == UpdateSource.GITHUB) WeDivider(16.dp)
         }

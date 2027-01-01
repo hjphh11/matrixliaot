@@ -1,5 +1,9 @@
 package ink.qingwu.changting.ui
 
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import ui.feice.mochi.basic.*
+import ui.feice.mochi.basic.MochiTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,8 +49,23 @@ fun RoomActionsMenu(onAction: (String) -> Unit) {
         expanded = false
         onAction(target)
     }
+    if (useMochi) {
+        val options = buildList {
+            add(Triple("创建房间", Icons.Outlined.GroupAdd, "create"))
+            add(Triple("加入聊天", Icons.Outlined.AddComment, "join"))
+            add(Triple("公开房间", Icons.Outlined.Explore, "directory"))
+            if (rooms.any { it.hidden }) add(Triple("隐藏的聊天", Icons.Outlined.VisibilityOff, "hidden"))
+        }
+        MochiBarIconDropdown(
+            expanded = expanded, onExpandedChange = { expanded = it },
+            items = options.map { (label, icon, _) ->
+                MochiItem(label, icon = { tint -> Icon(icon, null, tint = tint) })
+            }.toImmutableList(), onItemClick = { open(options[it].third) }
+        ) { Icon(Icons.Outlined.Add, "更多操作", tint = WeColors.TextPrimary) }
+        return
+    }
     Box {
-        IconButton(onClick = { expanded = true }) {
+        AppIconButton(onClick = { expanded = true }) {
             Icon(Icons.Outlined.Add, "更多操作", Modifier.size(28.dp), tint = WeColors.TextPrimary)
         }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.width(172.dp),
@@ -66,6 +85,24 @@ fun ChatActionsMenu(room: RoomSummary, expanded: Boolean, dismiss: () -> Unit, o
     val repo = LocalRepo.current
     val unread = room.unread > 0 || room.highlight > 0
     val id = room.roomId
+    if (useMochi) {
+        if (expanded) MochiConfirmationDialog(
+            visible = true, onDismissRequest = dismiss, title = room.name,
+            actions = persistentListOf(
+                MochiDialogAction(if (unread) "标为已读" else "标为未读") {
+                    if (unread) repo.markRoomRead(id) else repo.markRoomUnread(id)
+                },
+                MochiDialogAction(if (room.pinned) "取消置顶" else "置顶该聊天") { repo.setPinned(id, !room.pinned) },
+                MochiDialogAction("不显示该聊天") {
+                    repo.hideRoom(id)
+                    repo.actionMessage.value = "已隐藏，可从右上角加号找回"
+                },
+                MochiDialogAction("删除该聊天", MochiDialogActionRole.Destructive, onClick = onDelete),
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel)
+            )
+        )
+        return
+    }
     DropdownMenu(expanded, dismiss, modifier = Modifier.width(158.dp),
         offset = DpOffset(68.dp, (-12).dp), shape = RoundedCornerShape(6.dp),
         containerColor = Color(0xFF2B2B2B)) {
@@ -141,7 +178,7 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
     BackHandler(enabled = busy) {}
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).navigationBarsPadding().imePadding()) {
         WeTopBar("创建房间", onBack = { if (!busy) back() }) {
-            TextButton(enabled = name.isNotBlank() && !busy, onClick = {
+            AppTextButton(enabled = name.isNotBlank() && !busy, onClick = {
                 busy = true
                 error = null
                 scope.launch {
@@ -158,7 +195,9 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
             }) { Text(if (busy) "创建中" else "创建", fontWeight = FontWeight.Medium) }
         }
         Column(Modifier.background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            OutlinedTextField(name, { name = it; error = null }, singleLine = true, enabled = !busy,
+            if (useMochi) MochiTextField(name, { name = it; error = null }, Modifier.fillMaxWidth(),
+                placeholder = "房间名称", enabled = !busy)
+            else OutlinedTextField(name, { name = it; error = null }, singleLine = true, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), label = { Text("房间名称") })
             Text("仅受邀成员可加入，也可以暂不邀请。", Modifier.padding(top = 8.dp),
                 fontSize = 13.sp, color = WeColors.TextSecondary)
@@ -166,11 +205,13 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
         }
         Text("邀请成员（已选 ${selected.size} 人）", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             fontSize = 14.sp, color = WeColors.TextSecondary)
-        OutlinedTextField(query, { query = it }, singleLine = true, enabled = !busy,
+        if (useMochi) MochiTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = "搜索联系人或输入完整 Matrix ID", enabled = !busy, leading = { Icon(Icons.Outlined.Search, null) })
+        else OutlinedTextField(query, { query = it }, singleLine = true, enabled = !busy,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
             placeholder = { Text("搜索联系人或输入完整 Matrix ID", fontSize = 14.sp) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, "清空搜索") } },
+            trailingIcon = { if (query.isNotEmpty()) AppIconButton({ query = "" }) { Icon(Icons.Outlined.Close, "清空搜索") } },
             colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = WeColors.ListBg,
                 focusedContainerColor = WeColors.ListBg, unfocusedBorderColor = Color.Transparent))
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
@@ -190,7 +231,7 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
                         Text(person.displayName, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(person.userId, color = WeColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Checkbox(checked, onCheckedChange = null)
+                    AppCheckbox(checked, onCheckedChange = null)
                 }
                 WeDivider(68.dp)
             }

@@ -1,13 +1,15 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,15 +56,15 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
     } }
     var deleting by remember { mutableStateOf<RoomSummary?>(null) }
     deleting?.let { room ->
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除该聊天？") },
             text = { Text("将清除「${room.name}」的本机聊天记录并从列表移除。你仍在房间中，服务器上的消息会保留。") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { AppTextButton(onClick = {
                 deleting = null
                 repo.hideRoom(room.roomId, clearHistory = true)
             }) { Text("删除", color = WeColors.ErrorText) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            dismissButton = { AppTextButton(onClick = { deleting = null }) { Text("取消") } },
             containerColor = WeColors.ListBg
         )
     }
@@ -72,7 +74,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
     var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
-        WeTopBar(title = if (unread > 0) "长亭（$unread）" else "长亭") {
+        WeTopBar(wideActions = true, title = if (unread > 0) "长亭（$unread）" else "长亭") {
             SearchToggle(searching, ::toggleSearch)
             RoomActionsMenu(onAction)
         }
@@ -155,7 +157,22 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
 private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit) {
     var expanded by remember(room.roomId) { mutableStateOf(false) }
     Box {
-        Row(
+        if (useMochi) {
+            MochiListRow(
+                title = room.name.ifBlank { "聊天" },
+                subtitle = room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" },
+                leading = { WeAvatar(room.avatarUrl, room.name, 48.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 48.dp,
+                trailing = {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint)
+                        if (room.unread > 0) UnreadBadge(room.unread) else if (room.highlight > 0) RedDot()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+                    .background(if (room.pinned || expanded) WeColors.InputBg else WeColors.ListBg)
+                    .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
+            )
+        } else Row(
             Modifier
                 .fillMaxWidth()
                 .background(if (room.pinned || expanded) WeColors.InputBg else WeColors.ListBg)
@@ -225,7 +242,13 @@ private fun InviteRow(room: RoomSummary, onAccept: () -> Unit, onDecline: () -> 
             Spacer(Modifier.height(3.dp))
             Text("邀请你加入群聊", fontSize = 12.sp, color = WeColors.TextSecondary)
             Spacer(Modifier.height(8.dp))
-            Row {
+            if (useMochi) {
+                Row {
+                    MochiButton(onDecline, style = MochiButtonStyle.Tonal) { Text("拒绝", color = WeColors.Action) }
+                    Spacer(Modifier.width(8.dp))
+                    MochiButton(onAccept) { Text("接受", color = Color.White) }
+                }
+            } else Row {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(4.dp))
