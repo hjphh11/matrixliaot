@@ -170,6 +170,8 @@ class ChatRepository(context: Context) {
     private var directMap: MutableMap<String, MutableList<String>> = HashMap()
 
     val session = MutableStateFlow<Session?>(null)
+    val library = LocalLibrary(appContext) { session.value?.userId }
+
     val messageRevision = MutableStateFlow(0L)
     val rooms = MutableStateFlow<List<RoomSummary>>(emptyList())
     val contacts = MutableStateFlow<List<Contact>>(emptyList())
@@ -321,6 +323,7 @@ class ChatRepository(context: Context) {
         synchronized(notifiedEventIds) { notifiedEventIds.clear() }
         val old = api
         val oldSession = session.value
+        library.clearSession()
         api = null
         val previousCrypto = crypto
         crypto = null
@@ -996,7 +999,9 @@ class ChatRepository(context: Context) {
                 val body = content.str("body") ?: "动画表情"
                 val msg = Message(
                     eventId, roomId, sender, db.memberName(roomId, sender), ts, "image", body,
-                    mediaUrl = content.str("url"), filename = body, status = "sent"
+                    mediaUrl = content.obj("file")?.let { storeFile(it) } ?: content.str("url")?.takeIf { it.startsWith("mxc://") },
+                    mime = content.obj("info")?.str("mimetype"), width = content.obj("info")?.int("w") ?: 0,
+                    height = content.obj("info")?.int("h") ?: 0, filename = body, status = "sent"
                 )
                 db.upsertMessage(msg)
                 if (!historical) updatePreview(roomId, ts, "[动画表情]", sender, eventId)
@@ -1388,13 +1393,16 @@ class ChatRepository(context: Context) {
         check(target?.membership == "join") { "无法向此聊天转发" }
         val m = db.getMessage(source.eventId)
         check(m != null && m.copy(relatesTo = source.relatesTo) == source && m.canForward()) { "原消息已变化，请重新选择" }
-        val content = buildJsonObject {
+        deliver(client, room, messageContent(m, m.mediaUrl))
+    }
+
+    private fun messageContent(m: Message, url: String?) = buildJsonObject {
             val media = m.kind in setOf("image", "file", "audio", "video", "sticker")
             put("msgtype", if (!media) "m.text" else if (m.kind == "sticker") "m.image" else "m.${m.kind}")
             put("body", m.body)
             m.bundle?.let { put("ink.qingwu.forward", Json.parseToJsonElement(it)) }
             if (media) {
-                put("url", requireNotNull(m.mediaUrl))
+                put("url", requireNotNull(url))
                 m.filename?.let { put("filename", it) }
                 putJsonObject("info") {
                     m.mime?.let { put("mimetype", it) }
@@ -1404,8 +1412,7 @@ class ChatRepository(context: Context) {
                 }
             }
         }
-        deliver(client, room, content)
-    }
+
 
     suspend fun forwardTogether(room: String, batch: List<Message>) = withContext(Dispatchers.IO) {
         val client = api ?: error("请重新登录")
@@ -1474,6 +1481,37 @@ class ChatRepository(context: Context) {
         if (api === client) refreshFromDb()
     }
 
+    suspend fun attachmentBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
+        when {
+            url.startsWith("mxc://") || url.startsWith("secure:") -> media?.originalImage(url) ?: api?.let { download(it, url) }
+            url.startsWith("file://") -> readLocalBytes(url)
+            else -> null
+        } ?: error("无法下载附件")
+    }
+
+    suspend fun saveDocument(url: String, destination: Uri) = withContext(Dispatchers.IO) {
+        val bytes = attachmentBytes(url)
+        checkNotNull(appContext.contentResolver.openOutputStream(destination)).use { it.write(bytes) }
+    }
+
+    suspend fun collectMessage(message: Message, sticker: Boolean) = withContext(Dispatchers.IO) {
+        val account = library.current()
+        val bytes = message.mediaUrl?.let { attachmentBytes(it) }
+        library.store(account, message, sticker, bytes)
+    }
+
+    suspend fun sendSaved(room: String, item: SavedItem) = withContext(Dispatchers.IO) {
+        val client = api ?: error("请重新登录")
+        val m = item.message
+        check(library.exists(item)) { "收藏已移除" }
+        val url = if (m.mediaUrl != null) {
+            val bytes = library.attachment(item).readBytes()
+            check(api === client)
+            upload(client, room, bytes, m.filename ?: "attachment", m.mime ?: "application/octet-stream")
+        } else null
+        deliver(client, room, messageContent(m, url))
+    }
+
     suspend fun saveImage(url: String, destination: Uri?) = withContext(Dispatchers.IO) {
         val bytes = when {
             url.startsWith("mxc://") || url.startsWith("secure:") -> media?.originalImage(url) ?: api?.let { download(it, url) }
@@ -1508,7 +1546,7 @@ class ChatRepository(context: Context) {
         }
     }
 
-    fun sendText(roomId: String, text: String, reply: String? = null) {
+    fun sendText(roomId: String, text: String, reply: String? = null, mentions: Set<String> = emptySet()) {
         val s = session.value ?: return
         val mApi = api ?: return
         val body = text.trim()
@@ -1525,6 +1563,9 @@ class ChatRepository(context: Context) {
                 val eventId = sendEvent(mApi, roomId, txn, buildJsonObject {
                     put("msgtype", "m.text")
                     put("body", body)
+                    if (mentions.isNotEmpty()) putJsonObject("m.mentions") {
+                        putJsonArray("user_ids") { mentions.forEach { add(JsonPrimitive(it)) } }
+                    }
                 }.withReply(reply))
                 db.confirmLocalEcho(localId, eventId)
                 runCatching { mApi.sendTyping(roomId, s.userId, false) }
@@ -1537,7 +1578,16 @@ class ChatRepository(context: Context) {
         }
     }
 
-    fun sendImage(roomId: String, uri: Uri, reply: String? = null) {
+    fun sendImage(roomId: String, uri: Uri, reply: String? = null, captured: File? = null) {
+        sendAttachment(roomId, uri, reply, true, captured)
+    }
+
+    fun sendFile(roomId: String, uri: Uri, reply: String? = null) {
+        sendAttachment(roomId, uri, reply, false, null)
+    }
+
+    private fun sendAttachment(roomId: String, uri: Uri, reply: String?, image: Boolean, captured: File?) {
+        val kind = if (image) "image" else "file"
         val cache = media
         val s = session.value ?: return
         val mApi = api ?: return
@@ -1547,46 +1597,57 @@ class ChatRepository(context: Context) {
         val me = db.memberName(roomId, s.userId)
         scope.launch {
             val localFile = File(appContext.cacheDir, "pending_${txn}.img")
-            var mime = "image/jpeg"
-            var name = "photo_${now}.jpg"
+            var mime = if (image) "image/jpeg" else "application/octet-stream"
+            var name = if (image) "photo_${now}.jpg" else "文件"
             var w = 0
             var h = 0
             var size = 0L
             try {
-                val (bytes, mimeType) = readUriBytes(uri) ?: throw MatrixException.local("无法读取图片")
-                if (bytes.size > 25 * 1024 * 1024) throw MatrixException.local("图片超过 25MB，暂不支持发送")
-                mime = mimeType
-                name = "photo_${now}.${extFor(mime)}"
+                val resolver = appContext.contentResolver
+                mime = resolver.getType(uri) ?: mime
+                if (!image) {
+                    val column = android.provider.OpenableColumns.DISPLAY_NAME
+                    val label = resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                    name = label?.substringAfterLast('/')?.filterNot { it.isISOControl() }?.take(180)?.ifBlank { "文件" } ?: "文件"
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readAttachment() } ?: error("无法读取附件")
+                if (image) {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    check(opts.outWidth > 0 && opts.outHeight > 0) { "无法识别图片" }
+                    mime = opts.outMimeType ?: mime
+                    name = "photo_${now}.${extFor(mime)}"
+                    w = opts.outWidth
+                    h = opts.outHeight
+                }
+                check(api === mApi)
                 localFile.writeBytes(bytes)
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                w = maxOf(opts.outWidth, 0)
-                h = maxOf(opts.outHeight, 0)
                 size = bytes.size.toLong()
                 db.upsertMessage(
                     Message(
-                        localId, roomId, s.userId, me, now, "image", name,
+                        localId, roomId, s.userId, me, now, kind, name,
                         mediaUrl = Uri.fromFile(localFile).toString(), mime = mime, width = w, height = h,
                         size = size, filename = name, relatesTo = reply, status = "uploading", txnId = txn
                     )
                 )
-                db.updateRoomLast(roomId, now, "[图片]", s.userId, null)
+                db.updateRoomLast(roomId, now, if (image) "[图片]" else "[文件] $name", s.userId, null)
                 refreshFromDb()
 
                 val mxc = upload(mApi, roomId, bytes, name, mime)
-                cache?.saveUpload(mxc, bytes)
+                if (image) cache?.saveUpload(mxc, bytes)
                 db.updateLocalMedia(localId, mxc)
                 refreshFromDb()
                 val content = buildJsonObject {
-                    put("msgtype", "m.image")
+                    put("msgtype", "m.$kind")
                     put("body", name)
                     put("filename", name)
                     put("url", mxc)
                     put("info", buildJsonObject {
                         put("mimetype", mime)
                         put("size", size)
-                        put("w", w)
-                        put("h", h)
+                        if (image) { put("w", w); put("h", h) }
                     })
                 }
                 val eventId = sendEvent(mApi, roomId, txn, content.withReply(reply))
@@ -1595,10 +1656,15 @@ class ChatRepository(context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (api !== mApi) return@launch
+                if (!localFile.exists()) {
+                    actionMessage.value = e.message ?: "附件读取失败"
+                    return@launch
+                }
                 if (db.getMessage(localId) == null) {
                     db.upsertMessage(
                         Message(
-                            localId, roomId, s.userId, me, now, "image", name,
+                            localId, roomId, s.userId, me, now, kind, name,
                             mediaUrl = "file://${localFile.absolutePath}", mime = mime, width = w, height = h,
                             size = size, filename = name, relatesTo = reply, status = "failed", txnId = txn
                         )
@@ -1606,6 +1672,8 @@ class ChatRepository(context: Context) {
                 } else {
                     db.markMessageStatus(localId, "failed")
                 }
+            } finally {
+                if (captured?.parentFile == File(appContext.cacheDir, "camera")) captured?.delete()
             }
             refreshFromDb()
         }
@@ -1627,16 +1695,16 @@ class ChatRepository(context: Context) {
                         put("msgtype", if (m.kind == "text") "m.text" else if (m.kind == "notice") "m.notice" else "m.emote")
                         put("body", m.body)
                     }
-                    "image" -> {
+                    "image", "file" -> {
                         var mxc = m.mediaUrl
                         if (mxc == null || (!mxc.startsWith("mxc://") && !mxc.startsWith("secure:"))) {
-                            val bytes = readLocalBytes(mxc) ?: throw MatrixException.local("本地图片已失效")
+                            val bytes = readLocalBytes(mxc) ?: throw MatrixException.local("本地附件已失效")
                             mxc = upload(mApi, roomId, bytes, m.filename ?: "photo.jpg", m.mime ?: "image/jpeg")
-                            cache?.saveUpload(mxc, bytes)
+                            if (m.kind == "image") cache?.saveUpload(mxc, bytes)
                             db.updateLocalMedia(eventId, mxc)
                         }
                         buildJsonObject {
-                            put("msgtype", "m.image")
+                            put("msgtype", "m.${m.kind}")
                             put("body", m.filename ?: "图片")
                             put("filename", m.filename ?: "photo.jpg")
                             put("url", mxc)
@@ -1652,7 +1720,7 @@ class ChatRepository(context: Context) {
                 }
                 val realId = sendEvent(mApi, roomId, txn, content.withReply(m.relatesTo))
                 db.confirmLocalEcho(eventId, realId)
-                if (m.kind == "image") File(appContext.cacheDir, "pending_${txn}.img").delete()
+                if (m.kind in setOf("image", "file")) File(appContext.cacheDir, "pending_${txn}.img").delete()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1669,12 +1737,6 @@ class ChatRepository(context: Context) {
         mime.contains("gif") -> "gif"
         mime.contains("webp") -> "webp"
         else -> "jpg"
-    }
-
-    private fun readUriBytes(uri: Uri): Pair<ByteArray, String>? {
-        val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        val mime = appContext.contentResolver.getType(uri) ?: "image/jpeg"
-        return Pair(bytes, mime)
     }
 
     private fun readLocalBytes(url: String?): ByteArray? {

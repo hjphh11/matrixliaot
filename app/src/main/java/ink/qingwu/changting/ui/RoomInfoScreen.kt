@@ -160,6 +160,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         }
         if (searchMembers) SearchField(query, "搜索成员昵称或 Matrix ID") { query = it }
         leaveError?.let { Banner(it, WeColors.ErrorBg, WeColors.ErrorText) }
+        val columns = if (LocalFontSize.current > 100 || useMochi) 4 else 5
         LazyColumn(Modifier.fillMaxSize(), state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
             if (accessError != null) item {
                 AppTextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
@@ -167,8 +168,9 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             if (loading && members.isEmpty()) item { Text("正在加载成员…", Modifier.padding(16.dp)) }
             if (memberError != null) item { AppTextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
             if (visible.isEmpty() && query.isNotBlank()) item { Text("未找到成员", Modifier.padding(16.dp)) }
-            items(visible.chunked(5)) { row ->
-                Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
+            items(visible.chunked(columns)) { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (useMochi) 16.dp else 0.dp)
+                    .background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
                     row.forEach { m ->
                         val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
                         Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
@@ -181,61 +183,68 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                             }
                         }
                     }
-                    if (row.size < 5) Spacer(Modifier.weight((5 - row.size).toFloat()))
+                    if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
                 }
             }
             if (allMembers) return@LazyColumn
             item {
-                AppTextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(WeColors.ListBg)) {
+                AppTextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().padding(horizontal = if (useMochi) 16.dp else 0.dp).background(WeColors.ListBg)) {
                     Text("查看全部成员与搜索  ›", color = WeColors.TextSecondary)
                 }
                 Spacer(Modifier.height(10.dp))
-                if (room != null && isGroup) {
-                    if (rights?.allowed(self, "m.room.name") == true)
-                        EditDetail("群聊名称", room.name) { repo.rename(it, roomId) }
-                    else DetailRow("群聊名称", room.name)
-                    if (session != null && rights?.allowed(self, "m.room.avatar") == true) EditableAvatar(requireNotNull(session), room)
-                    else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("群头像", Modifier.weight(1f)); WeAvatar(room.avatarUrl, room.name, 44.dp)
+                SettingsGroup {
+                    if (room != null && isGroup) {
+                        if (rights?.allowed(self, "m.room.name") == true)
+                            EditDetail("群聊名称", room.name) { repo.rename(it, roomId) }
+                        else DetailRow("群聊名称", room.name)
+                        if (session != null && rights?.allowed(self, "m.room.avatar") == true) EditableAvatar(requireNotNull(session), room)
+                        else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("群头像", Modifier.weight(1f)); WeAvatar(room.avatarUrl, room.name, 44.dp)
+                        }
+                        if (rights?.allowed(self, "m.room.topic") == true)
+                            EditDetail("群公告", room.topic.orEmpty(), true) { repo.changeTopic(roomId, it) }
+                        else DetailRow("群公告", room.topic.orEmpty().ifBlank { "暂无公告" })
                     }
-                    if (rights?.allowed(self, "m.room.topic") == true)
-                        EditDetail("群公告", room.topic.orEmpty(), true) { repo.changeTopic(roomId, it) }
-                    else DetailRow("群公告", room.topic.orEmpty().ifBlank { "暂无公告" })
+                    SelectionContainer { DetailRow("房间 ID", roomId) }
                 }
-                SelectionContainer { DetailRow("房间 ID", roomId) }
                 Spacer(Modifier.height(10.dp))
-                DetailRow("查找聊天记录", "") { searchHistory = true }
-                if (room != null) {
-                    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("置顶聊天", Modifier.weight(1f))
-                        AppSwitch(room.pinned, { repo.setPinned(roomId, it) })
+                SettingsGroup {
+                    BackgroundRow(roomId)
+                    DetailRow("查找聊天记录", "") { searchHistory = true }
+                    if (room != null) {
+                        Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("置顶聊天", Modifier.weight(1f))
+                            AppSwitch(room.pinned, { repo.setPinned(roomId, it) })
+                        }
+                        if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
+                        else if (rights?.allowed(self, "m.room.encryption") == true)
+                            DetailRow("端到端加密", "开启") { encrypt = true }
+                        else DetailRow("端到端加密", "未开启")
                     }
-                    if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
-                    else if (rights?.allowed(self, "m.room.encryption") == true)
-                        DetailRow("端到端加密", "开启") { encrypt = true }
-                    else DetailRow("端到端加密", "未开启")
                 }
             }
             item {
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("聊天记录", fontSize = 15.sp, color = WeColors.TextPrimary)
-                        Text(
-                            when {
-                                complete -> "已保存服务器可提供的全部历史消息"
-                                status != null -> status.orEmpty()
-                                else -> "分批保存到本机，离开此页会暂停"
-                            }, fontSize = 12.sp, color = WeColors.TextSecondary
-                        )
-                    }
-                    if (!complete) {
-                        AppTextButton(onClick = {
-                            if (running) status = "已暂停，已保存的消息会保留"
-                            running = !running
-                        }) { Text(if (running) "暂停" else if (status == null) "加载全部" else "继续") }
+                SettingsGroup {
+                    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("聊天记录", fontSize = 15.sp, color = WeColors.TextPrimary)
+                            Text(
+                                when {
+                                    complete -> "已保存服务器可提供的全部历史消息"
+                                    status != null -> status.orEmpty()
+                                    else -> "分批保存到本机，离开此页会暂停"
+                                }, fontSize = 12.sp, color = WeColors.TextSecondary
+                            )
+                        }
+                        if (!complete) {
+                            AppTextButton(onClick = {
+                                if (running) status = "已暂停，已保存的消息会保留"
+                                running = !running
+                            }) { Text(if (running) "暂停" else if (status == null) "加载全部" else "继续") }
+                        }
                     }
                 }
             }

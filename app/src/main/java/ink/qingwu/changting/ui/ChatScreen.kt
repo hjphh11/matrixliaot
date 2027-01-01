@@ -1,5 +1,14 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.PhotoCamera
+import ink.qingwu.changting.data.SavedItem
+import androidx.core.content.FileProvider
+import java.io.File
 import ui.feice.mochi.basic.MochiTextField
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -67,7 +76,6 @@ import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -240,6 +248,47 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     var search by remember { mutableStateOf(false) }
     var voice by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
+    var mentions by rememberSaveable(roomId) { mutableStateOf(arrayListOf<String>()) }
+    var savedPicker by rememberSaveable(roomId) { mutableStateOf(false) }
+    var cameraPath by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    var documentUrl by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    fun notifyUser(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = cameraPath?.let { File(it) }
+        cameraPath = null
+        if (file != null) {
+            if (ok && file.length() > 0) {
+                repo.sendImage(roomId, FileProvider.getUriForFile(context, context.packageName + ".updates", file), reply, file)
+                reply = null
+            } else file.delete()
+        }
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { repo.sendFile(roomId, uri, reply); reply = null }
+    }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { dest ->
+        val url = documentUrl
+        documentUrl = null
+        if (dest != null && url != null) historyScope.launch {
+            try { repo.saveDocument(url, dest); notifyUser("文件已保存") }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notifyUser("文件保存失败") }
+        }
+    }
+    fun sendItem(item: SavedItem) {
+        savedPicker = false
+        historyScope.launch {
+            try { repo.sendSaved(roomId, item); notifyUser("已发送") }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notifyUser(e.message ?: "发送失败") }
+        }
+    }
+    if (savedPicker) Dialog({ savedPicker = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
+            WeTopBar("发送收藏", onBack = { savedPicker = false })
+            FavoritesPage(send = ::sendItem)
+        }
+    }
     var selection by remember(roomId) { mutableStateOf(emptySet<String>()) }
     val selecting = selection.isNotEmpty()
     var forward by remember(roomId) { mutableStateOf<List<Message>?>(null) }
@@ -322,7 +371,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                 reverseLayout = true,
                 verticalArrangement = Arrangement.Top,
                 state = listState,
-                modifier = Modifier.fillMaxWidth().weight(1f).pointerInput(roomId) {
+                modifier = Modifier.fillMaxWidth().weight(1f).then(chatBackground(roomId)).pointerInput(roomId) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         focus.clearFocus()
@@ -370,7 +419,27 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                                 highlighted = highlight == m.eventId,
                                 jump = { jump = m.relatesTo to m.eventId },
                                 onAction = { action ->
-                                    if (action == "置顶" || action == "取消置顶") {
+                                    if (action == "提及") {
+                                        val label = "@" + m.senderName.ifBlank { m.sender.substringAfter('@').substringBefore(':') }
+                                        draft += (if (draft.isNotEmpty() && !draft.last().isWhitespace()) " " else "") + label + " "
+                                        mentions = ArrayList(mentions + listOf(label, m.sender))
+                                        panel = 0
+                                        voice = false
+                                        historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
+                                    } else if (action == "拍一拍") {
+                                        repo.sendText(roomId, "拍了拍「${m.senderName.ifBlank { m.sender }}」", mentions = setOf(m.sender))
+                                    } else if (action == "收藏" || action == "添加表情") {
+                                        historyScope.launch {
+                                            try {
+                                                repo.collectMessage(m, action == "添加表情")
+                                                notifyUser(if (action == "收藏") "已加入收藏" else "已添加到表情包")
+                                            } catch (e: CancellationException) { throw e }
+                                            catch (e: Exception) { notifyUser(e.message ?: "收藏失败") }
+                                        }
+                                    } else if (action == "保存文件") {
+                                        documentUrl = m.mediaUrl
+                                        if (m.mediaUrl != null) saveFile.launch((m.filename ?: m.body).substringAfterLast('/').ifBlank { "附件" })
+                                    } else if (action == "置顶" || action == "取消置顶") {
                                         historyScope.launch {
                                             try { repo.pinEvent(roomId, m.eventId, action == "置顶") }
                                             catch (e: Exception) {
@@ -484,24 +553,40 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     onSend = {
                         val text = draft.trim()
                         if (text.isNotEmpty()) {
-                            repo.sendText(roomId, text, reply)
+                            val ids = mentions.chunked(2).filter { it.size == 2 && it[0] in text }.map { it[1] }.toSet()
+                            repo.sendText(roomId, text, reply, ids)
+                            mentions = arrayListOf()
                             reply = null
                             draft = ""
                         }
                     }
                 )
                 when (panel) {
-                    1 -> EmojiPanel({ draft += it }, {
+                    1 -> EmojiPanel(::sendItem, { draft += it }, {
                         if (draft.isNotEmpty()) {
                             val iterator = android.icu.text.BreakIterator.getCharacterInstance()
                             iterator.setText(draft)
                             draft = draft.take(iterator.preceding(draft.length).coerceAtLeast(0))
                         }
                     })
-                    2 -> PlusPanel(onPickImage = {
-                        panel = 0
-                        picker.launch("image/*")
-                    })
+                    2 -> PlusPanel(
+                        image = { panel = 0; picker.launch("image/*") },
+                        file = { panel = 0; files.launch(arrayOf("*/*")) },
+                        favorite = { panel = 0; savedPicker = true },
+                        camera = {
+                            panel = 0
+                            try {
+                                val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+                                val file = File.createTempFile("photo_", ".jpg", dir)
+                                cameraPath = file.absolutePath
+                                camera.launch(FileProvider.getUriForFile(context, context.packageName + ".updates", file))
+                            } catch (_: Exception) {
+                                cameraPath?.let { File(it).delete() }
+                                cameraPath = null
+                                notifyUser("无法打开系统相机")
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -568,7 +653,11 @@ private fun MessageRow(
             AppCheckbox(selected, null, enabled = m.canForward(), modifier = Modifier.size(40.dp))
         }
         if (!mine) {
-            WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp)
+            WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp,
+                modifier = if (selecting) Modifier else Modifier.combinedClickable(
+                    onLongClickLabel = "提及", onLongClick = { onAction("提及") },
+                    onDoubleClick = { onAction("拍一拍") }, onClick = {}
+                ))
             Spacer(Modifier.width(8.dp))
         }
         Column(
@@ -650,8 +739,9 @@ internal fun ImageBubble(m: Message) {
         MatrixImage(
             url = url,
             thumbPx = 480,
+            original = m.mime.isNullOrBlank() || m.mime.equals("image/gif", true) || m.filename?.endsWith(".gif", true) == true,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             placeholder = { AppSpinner(Modifier.size(20.dp), color = WeColors.TextHint, strokeWidth = 2.dp) }
         )
     }
@@ -749,7 +839,7 @@ private val EMOJIS = listOf(
 )
 
 @Composable
-private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
+private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, erase: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("emoji", 0) }
     var recent by remember { mutableStateOf(prefs.getString("recent", "").orEmpty().split(" ").filter { it.isNotBlank() }) }
@@ -770,32 +860,35 @@ private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
             AppIconButton({ search = !search; query = "" }) {
                 Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
             }
-            repeat(4) { index ->
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))
+            repeat(5) { index ->
+                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
                     .background(if (!search && category == index) WeColors.Divider else Color.Transparent)
                     .clickable { category = index; search = false; query = "" }, contentAlignment = Alignment.Center) {
                     when (index) {
                         0 -> Icon(Icons.Outlined.Mood, "所有表情", Modifier.size(27.dp))
                         1 -> Icon(Icons.Outlined.FavoriteBorder, "收藏")
+                        4 -> Icon(Icons.Outlined.Collections, "表情包", tint = if (category == 4) WeColors.Action else WeColors.TextPrimary)
                         else -> Text(if (index == 2) "👌" else "🌹", fontSize = 22.sp)
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
             AppIconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
         }
         if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
         Spacer(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp).width(42.dp).height(4.dp)
             .background(WeColors.Divider, CircleShape))
-        key(category, search, query) {
-            LazyVerticalGrid(columns = GridCells.Fixed(8), modifier = Modifier.fillMaxWidth().height(if (search) 156.dp else 258.dp),
+        val visibleCategory = category
+        key(visibleCategory, search, query) {
+            val cell = (44f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+            if (visibleCategory == 4 && !search) StickerPanel(send)
+            else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(if (search) 156.dp else 258.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp)) {
                 fun section(title: String, list: List<String>) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         Text(title, Modifier.padding(8.dp), color = WeColors.TextSecondary, fontSize = 13.sp)
                     }
                     items(list) { emoji ->
-                        Box(Modifier.height(44.dp).combinedClickable(onLongClick = {
+                        Box(Modifier.height(cell).combinedClickable(onLongClick = {
                             val remove = emoji in favorites
                             favorites = if (remove) favorites - emoji else favorites + emoji
                             prefs.edit().putString("favorites", favorites.joinToString(" ")).apply()
@@ -804,17 +897,17 @@ private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
                             recent = (listOf(emoji) + recent).distinct().take(8)
                             prefs.edit().putString("recent", recent.joinToString(" ")).apply()
                             onPick(emoji)
-                        }), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 25.sp) }
+                        }), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 25.sp, lineHeight = 34.sp, maxLines = 1) }
                     }
                 }
                 if (search) {
                     val matches = EMOJIS.filterIndexed { index, emoji ->
-                        emoji.contains(query.trim()) || tags[index].contains(query.trim())
+                        emoji.contains(query.trim()) || tags.getOrNull(index)?.contains(query.trim()) == true
                     }
                     section(if (matches.isEmpty()) "未找到表情" else "搜索结果", matches)
-                } else {
-                    if (category == 0 && recent.isNotEmpty()) section("最近使用", recent)
-                    section(labels[category], groups[category])
+                } else if (visibleCategory in groups.indices) {
+                    if (visibleCategory == 0 && recent.isNotEmpty()) section("最近使用", recent)
+                    section(labels[visibleCategory], groups[visibleCategory])
                 }
             }
         }
@@ -822,28 +915,22 @@ private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
 }
 
 @Composable
-private fun PlusPanel(onPickImage: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding().height(132.dp).padding(horizontal = 20.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Column(
-            Modifier.width(64.dp).clickable(onClick = onPickImage),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(WeColors.ListBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = "图片",
-                    tint = WeColors.TextSecondary,
-                    modifier = Modifier.size(28.dp)
-                )
+private fun PlusPanel(image: () -> Unit, camera: () -> Unit, file: () -> Unit, favorite: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding().padding(vertical = 16.dp)) {
+        listOf(
+            Triple("图片", Icons.Outlined.Image, image),
+            Triple("拍照", Icons.Outlined.PhotoCamera, camera),
+            Triple("文件", Icons.Outlined.InsertDriveFile, file),
+            Triple("收藏", Icons.Outlined.StarOutline, favorite)
+        ).forEach { (label, icon, action) ->
+            Column(Modifier.weight(1f).clickable(onClick = action), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(WeColors.InputBg),
+                    contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(26.dp), tint = WeColors.Action)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(label, fontSize = 13.sp, color = WeColors.TextPrimary)
             }
-            Spacer(Modifier.height(4.dp))
-            Text("图片", fontSize = 12.sp, color = WeColors.TextSecondary)
         }
     }
 }

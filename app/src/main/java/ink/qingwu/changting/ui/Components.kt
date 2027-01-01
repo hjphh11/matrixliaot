@@ -56,9 +56,24 @@ fun MatrixImage(
     url: String?,
     modifier: Modifier = Modifier,
     thumbPx: Int? = null,
+    original: Boolean = thumbPx == null,
     contentScale: ContentScale = ContentScale.Crop,
     placeholder: @Composable () -> Unit = {}
 ) {
+    if (original && url != null) {
+        val repo = LocalRepo.current
+        val bytes by produceState<Result<ByteArray>?>(null, url) {
+            value = runCatching { repo.attachmentBytes(url) }
+        }
+        val data = bytes?.getOrNull()
+        if (data != null) {
+            coil.compose.AsyncImage(data, "聊天图片", modifier, contentScale = ContentScale.Fit)
+            return
+        } else if (bytes == null) {
+            Box(modifier, contentAlignment = Alignment.Center) { placeholder() }
+            return
+        }
+    }
     val state = rememberMedia(url, thumbPx)
     val b = state.bitmap
     if (b != null) {

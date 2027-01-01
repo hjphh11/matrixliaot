@@ -59,19 +59,22 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         }
         return
     }
-    Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(20.dp)) {
-        Text("本机数据占用", fontSize = 14.sp, color = WeColors.TextSecondary)
-        Text(formatBytes(usage.totalBytes), fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(WeColors.Divider)) {
-            listOf(usage.historyBytes to WeColors.Action, usage.imageBytes to photoColor,
-                usage.avatarBytes to avatarColor).forEach { (size, color) ->
-                if (size > 0) Spacer(Modifier.weight(size.toFloat() / usage.totalBytes).fillMaxHeight().background(color))
+    Spacer(Modifier.height(12.dp))
+    SettingsGroup {
+        Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(20.dp)) {
+            Text("本机数据占用", fontSize = 14.sp, color = WeColors.TextSecondary)
+            Text(formatBytes(usage.totalBytes), fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(WeColors.Divider)) {
+                listOf(usage.historyBytes to WeColors.Action, usage.imageBytes to photoColor,
+                    usage.avatarBytes to avatarColor).forEach { (size, color) ->
+                    if (size > 0) Spacer(Modifier.weight(size.toFloat() / usage.totalBytes).fillMaxHeight().background(color))
+                }
             }
         }
     }
     SectionHeader("聊天记录")
-    Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
+    SettingsGroup {
         var managing by remember { mutableStateOf(false) }
         if (managing) HistoryManager({ managing = false }, onChanged)
         StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
@@ -80,9 +83,9 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
             fontSize = 13.sp, color = WeColors.TextSecondary)
     }
     SectionHeader("可清理的缓存")
-    Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
+    SettingsGroup {
         StorageRow("聊天图片", usage.imageBytes, photoColor, !clearing) { confirm = MediaKind.IMAGE }
-        WeDivider(36.dp)
+        if (!useMochi) WeDivider(36.dp)
         StorageRow("头像", usage.avatarBytes, avatarColor, !clearing) { confirm = MediaKind.AVATAR }
     }
     feedback?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = WeColors.TextPrimary) }

@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import android.app.Activity
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
@@ -18,6 +20,8 @@ internal enum class Appearance(val label: String) {
     ORIGINAL("原版"), IOS("Mochi iOS")
 }
 
+internal val LocalFontSize = compositionLocalOf { 100 }
+internal val LocalSetFontSize = staticCompositionLocalOf<(Int) -> Unit> { error("未提供字体设置") }
 internal val LocalAppearance = compositionLocalOf { Appearance.IOS }
 internal val LocalSelectAppearance = staticCompositionLocalOf<(Appearance) -> Unit> { error("未提供外观设置") }
 internal val useMochi: Boolean @Composable get() = LocalAppearance.current == Appearance.IOS
@@ -58,6 +62,15 @@ fun ChangtingTheme(content: @Composable () -> Unit) {
             selected = appearance
         }
     }
+    var size by remember(preferences) { mutableIntStateOf(preferences.getInt("fontPercent", 100)) }
+    val setSize = remember(preferences) {
+        { percent: Int ->
+            size = percent.coerceIn(85, 135)
+            preferences.edit().putInt("fontPercent", size).apply()
+        }
+    }
+    val density = LocalDensity.current
+    val scaled = remember(density, size) { Density(density.density, density.fontScale * size / 100f) }
     val dark = selected == Appearance.IOS && isSystemInDarkTheme()
     val view = LocalView.current
     DisposableEffect(view, dark) {
@@ -70,7 +83,8 @@ fun ChangtingTheme(content: @Composable () -> Unit) {
         onDispose { }
     }
     // 保持组合树稳定，切换外观时保留路由、滚动位置和输入状态。
-    CompositionLocalProvider(LocalAppearance provides selected, LocalSelectAppearance provides select) {
+    CompositionLocalProvider(LocalAppearance provides selected, LocalSelectAppearance provides select,
+        LocalDensity provides scaled, LocalFontSize provides size, LocalSetFontSize provides setSize) {
         MochiIosTheme(isDark = dark) {
             val ios = IosPalette.of(dark)
             val scheme = if (dark) darkColorScheme() else lightColorScheme()

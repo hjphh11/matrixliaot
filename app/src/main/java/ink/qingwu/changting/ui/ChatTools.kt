@@ -141,12 +141,12 @@ internal fun DetailRow(label: String, value: String, click: (() -> Unit)? = null
     if (!useMochi) return OriginalDetailRow(label, value, click)
     MochiListRow(
         title = label,
-        value = value,
+        subtitle = value.takeIf { it.length > 14 },
+        value = value.takeIf { it.length <= 14 },
         onClick = click,
         chevron = click != null,
         modifier = Modifier.background(WeColors.ListBg)
     )
-    WeDivider(16.dp)
 }
 
 @Composable
@@ -204,7 +204,7 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
                         AppCheckbox(id in selected, null)
                         Column(Modifier.padding(start = 10.dp)) {
                             Text(room?.name?.ifBlank { id } ?: id, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${counts?.get(id)} 条 · $id", fontSize = 11.sp, color = WeColors.TextSecondary, maxLines = 1)
+                            Text("${counts?.get(id)} 条消息", fontSize = 13.sp, color = WeColors.TextSecondary)
                         }
                     }
                 }

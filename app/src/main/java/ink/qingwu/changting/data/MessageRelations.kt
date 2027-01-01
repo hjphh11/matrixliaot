@@ -2,6 +2,7 @@ package ink.qingwu.changting.data
 
 import kotlinx.serialization.json.*
 
+@kotlinx.serialization.Serializable
 data class Quote(val author: String, val text: String, val image: String? = null)
 
 fun Message.quote(): Quote = when {

@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.StarOutline
 import kotlinx.collections.immutable.toImmutableList
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -107,6 +109,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                     when {
                         selecting -> action("多选")
                         photo -> m.mediaUrl?.let(image)
+                        m.kind in setOf("file", "video") -> action("保存文件")
                         m.bundle != null -> detail = true
                         m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
                     }
@@ -144,6 +147,10 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
         if (menu && (m.kind != "encrypted" || m.status in setOf("sent", "failed"))) {
             val sent = m.status == "sent"
             val options = buildList {
+                if (sent && !m.redacted && m.kind != "encrypted" && (m.canForward() || m.mediaUrl != null)) {
+                    add("收藏" to Icons.Outlined.StarOutline)
+                    if (photo) add("添加表情" to Icons.Outlined.Mood)
+                }
                 if (m.canForward()) add("转发" to Icons.AutoMirrored.Outlined.Forward)
                 if (m.kind != "encrypted") add("复制" to Icons.Outlined.ContentCopy)
                 if (mine && sent && m.bundle == null && m.kind in setOf("text", "notice", "emote", "image")) add("编辑" to Icons.Outlined.Edit)
@@ -188,7 +195,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
 private data class Recipient(val name: String, val id: String, val avatar: String?, val contact: Boolean)
 
 @Composable
-internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boolean) -> Unit) {
+internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.qingwu.changting.data.SavedItem? = null, close: (Boolean) -> Unit) {
     val repo = LocalRepo.current
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val contacts by repo.contacts.collectAsStateWithLifecycle()
@@ -254,7 +261,10 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boo
             scope.launch {
                 try {
                     val room = if (recipient.contact) repo.openDirect(recipient.id).getOrThrow() else recipient.id
-                    if (merged) {
+                    if (saved != null) {
+                        repo.sendSaved(room, saved)
+                        sent = 1
+                    } else if (merged) {
                         repo.forwardTogether(room, messages)
                         sent = messages.size
                     } else while (sent < messages.size) {

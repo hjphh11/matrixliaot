@@ -89,6 +89,7 @@ data class RoomSummary(
     val memberCount: Int = 0
 )
 
+@kotlinx.serialization.Serializable
 data class Message(
     val eventId: String,
     val roomId: String,
