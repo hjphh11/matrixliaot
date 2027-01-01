@@ -33,6 +33,7 @@ def prepare(notes):
 def publish():
     import boto3
     from botocore.config import Config
+    from boto3.s3.transfer import TransferConfig
     s3 = boto3.client("s3", endpoint_url=ENDPOINT, region_name="us-east-1",
                       config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
                                     request_checksum_calculation="when_required"))
@@ -45,8 +46,11 @@ def publish():
         key = "changting/" + file.name
         content = file.read_bytes()
         mime = "application/json" if file == manifest else "application/vnd.android.package-archive"
-        s3.put_object(Bucket=BUCKET, Key=key, Body=content, ContentType=mime, CacheControl="no-cache")
-        with urlopen(f"{ENDPOINT}/{BUCKET}/{key}", timeout=60) as response:
+        transfer = TransferConfig(multipart_threshold=6 * 1024**2, multipart_chunksize=6 * 1024**2,
+                                  max_concurrency=4)
+        s3.upload_file(str(file), BUCKET, key, ExtraArgs={"ContentType": mime, "CacheControl": "no-cache"},
+                       Config=transfer)
+        with urlopen(f"{ENDPOINT}/{BUCKET}/{key}", timeout=120) as response:
             if response.read(len(content) + 1) != content:
                 raise ValueError("Public download differs from local file")
         print("Verified", key)
