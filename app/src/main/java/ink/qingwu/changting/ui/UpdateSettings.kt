@@ -20,7 +20,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +38,7 @@ fun StartupUpdateDialog() {
     val visible by updates.startupPrompt.collectAsStateWithLifecycle()
     if (!visible) return
     Dialog(onDismissRequest = { updates.startupPrompt.value = false }) {
-        Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+        Surface(shape = RoundedCornerShape(16.dp), color = WeColors.ListBg) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 UpdateSettings(checkOnOpen = false)
                 TextButton(onClick = { updates.startupPrompt.value = false }, modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
@@ -103,7 +102,7 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         else -> "检查更新"
     }
     Spacer(Modifier.height(12.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(Color.White, RoundedCornerShape(18.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(WeColors.ListBg, RoundedCornerShape(18.dp))
         .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val accent = if (state.error == null) WeColors.Action else WeColors.ErrorText
         Box(Modifier.size(64.dp).background(accent.copy(alpha = .09f), RoundedCornerShape(20.dp)),
@@ -162,7 +161,7 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         }
     }
     Text("下载源", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 8.dp), color = WeColors.TextSecondary, fontSize = 14.sp)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).selectableGroup()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).background(WeColors.ListBg).selectableGroup()) {
         UpdateSource.entries.forEach { source ->
             val selected = state.source == source
             Row(Modifier.fillMaxWidth().selectable(selected, enabled = !state.busy && !verifying, role = Role.RadioButton) {

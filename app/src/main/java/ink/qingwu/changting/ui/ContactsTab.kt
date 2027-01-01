@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -32,7 +33,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsTab(onOpenRoom: (String) -> Unit) {
+fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     fun toggleSearch() { query = ""; searching = !searching }
@@ -62,7 +63,7 @@ fun ContactsTab(onOpenRoom: (String) -> Unit) {
             },
             modifier = Modifier.fillMaxSize().weight(1f)
         ) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
             item { SectionHeader("联系人（${contacts.size}）") }
             if (contacts.isEmpty()) {
                 item {

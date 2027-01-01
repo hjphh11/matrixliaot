@@ -125,7 +125,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
         ) {
         LazyColumn(Modifier.fillMaxSize().imePadding()) {
             if (!directory) item {
-                Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp)) {
+                Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp)) {
                     Text("输入以 # 开头的房间别名或以 ! 开头的房间 ID", fontSize = 12.sp, color = WeColors.TextSecondary)
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,17 +180,17 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
             } }
             when {
                 dir.loading && dir.rooms.isEmpty() -> item {
-                    Box(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
                         Text("正在获取公开房间…", color = WeColors.TextHint, fontSize = 13.sp)
                     }
                 }
                 dir.error != null && dir.rooms.isEmpty() -> item {
-                    Box(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 32.dp, horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(vertical = 32.dp, horizontal = 16.dp), contentAlignment = Alignment.Center) {
                         Text("获取失败：${dir.error}", color = WeColors.ErrorText, fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 }
                 dir.rooms.isEmpty() -> item {
-                    Box(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
                         Text("这台服务器没有公开的房间目录", color = WeColors.TextHint, fontSize = 13.sp)
                     }
                 }
@@ -222,7 +222,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
             if (dir.nextBatch != null && dir.rooms.isNotEmpty()) {
                 item {
                     Box(
-                        Modifier.fillMaxWidth().background(Color.White)
+                        Modifier.fillMaxWidth().background(WeColors.ListBg)
                             .clickable(enabled = !dir.loadingMore) { scope.launch { repo.loadDirectory(loadMore = true) } }
                             .padding(vertical = 14.dp),
                         contentAlignment = Alignment.Center
@@ -240,7 +240,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
 @Composable
 private fun DirectoryRow(r: PublicRoom, joined: Boolean, busy: Boolean, enabled: Boolean, onAction: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         WeAvatar(r.avatarUrl, r.name, 44.dp)
@@ -261,7 +261,7 @@ private fun DirectoryRow(r: PublicRoom, joined: Boolean, busy: Boolean, enabled:
         Box(
             Modifier
                 .clip(RoundedCornerShape(4.dp))
-                .background(if (joined) Color(0xFFF2F3F5) else WeColors.Action)
+                .background(if (joined) WeColors.InputBg else WeColors.Action)
                 .clickable(enabled = enabled, onClick = onAction)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center

@@ -1,12 +1,10 @@
 package ink.qingwu.changting
 
+import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -38,11 +36,8 @@ class MainActivity : ComponentActivity() {
     private val pendingRoom = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        )
         val repo = (application as ChangtingApp).repo
         pendingRoom.value = intent?.getStringExtra(EXTRA_ROOM_ID)
         setContent {

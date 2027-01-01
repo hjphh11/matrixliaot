@@ -1,5 +1,10 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiMessageBubble
+import ui.feice.mochi.basic.MochiMessageBubbleDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.PaddingValues
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -59,7 +64,7 @@ private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(quote.author, color = WeColors.Action, fontWeight = FontWeight.Medium,
                 fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(quote.text, color = Color(0xFF44514B), fontSize = 13.sp, lineHeight = 18.sp,
+            Text(quote.text, color = WeColors.TextPrimary, fontSize = 13.sp, lineHeight = 18.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -86,34 +91,41 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
     val play = if (m.kind == "audio") rememberVoicePlayer { playing = it } else null
     if (detail) BundleDialog(m, image) { detail = false }
     Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-        Column(Modifier.clip(RoundedCornerShape(6.dp))
-            .background(if (!framed) Color.Transparent else if (mine) WeColors.BubbleMine else Color.White)
-            .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
-                onClickLabel = if (photo) "查看大图" else null,
-                onClick = {
-                    when {
-                        selecting -> action("多选")
-                        photo -> m.mediaUrl?.let(image)
-                        m.bundle != null -> detail = true
-                        m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
+        val colors = MochiMessageBubbleDefaults.colors(mine)
+        MochiMessageBubble(
+            outgoing = mine,
+            colors = colors,
+            contentPadding = if (framed) MochiMessageBubbleDefaults.ContentPadding else PaddingValues(0.dp),
+            modifier = Modifier
+                .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
+                    onClickLabel = if (photo) "查看大图" else null,
+                    onClick = {
+                        when {
+                            selecting -> action("多选")
+                            photo -> m.mediaUrl?.let(image)
+                            m.bundle != null -> detail = true
+                            m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
+                        }
+                    })
+        ) {
+            CompositionLocalProvider(LocalContentColor provides colors.content) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (photo) ImageBubble(m)
+                    if (m.kind == "audio") AudioBubble(m, mine, playing)
+                    else if (m.bundle != null) {
+                        Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                        Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text("查看合并消息 ›", color = colors.content, fontSize = 12.sp)
+                    } else if (!photo || caption) {
+                        val text = when (m.kind) {
+                            "encrypted" -> "🔒 暂无此消息的解密密钥"
+                            "file", "video" -> fileCardText(m)
+                            "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
+                            else -> m.body.ifBlank { "[空消息]" }
+                        }
+                        Text(text, fontSize = 16.sp, lineHeight = 22.sp)
                     }
-                })
-            .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (photo) ImageBubble(m)
-            if (m.kind == "audio") AudioBubble(m, mine, playing)
-            else if (m.bundle != null) {
-                Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
-                Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text("查看合并消息 ›", color = WeColors.TextSecondary, fontSize = 12.sp)
-            } else if (!photo || caption) {
-                val text = when (m.kind) {
-                    "encrypted" -> "🔒 暂无此消息的解密密钥"
-                    "file", "video" -> fileCardText(m)
-                    "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
-                    else -> m.body.ifBlank { "[空消息]" }
                 }
-                Text(text, fontSize = 16.sp, lineHeight = 22.sp, color = WeColors.TextPrimary)
             }
         }
         if (quote != null) {
@@ -124,7 +136,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                 .padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 quote.image?.let { MatrixImage(it, Modifier.size(32.dp).padding(end = 4.dp), thumbPx = 240) }
                 Text("${quote.author}：${quote.text}", fontSize = 13.sp, lineHeight = 19.sp,
-                    color = Color(0xFF606360), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    color = WeColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (menu && (m.kind != "encrypted" || m.status in setOf("sent", "failed"))) {
@@ -308,6 +320,6 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
                 color = if (action == "编辑") WeColors.Action else WeColors.ErrorText) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = { close(false) }) { Text("取消") } },
-        containerColor = Color.White
+        containerColor = WeColors.ListBg
     )
 }

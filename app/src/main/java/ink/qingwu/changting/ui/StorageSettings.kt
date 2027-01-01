@@ -1,12 +1,10 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,8 +13,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ink.qingwu.changting.data.MediaKind
@@ -37,19 +33,13 @@ internal fun formatBytes(bytes: Long): String {
 
 @Composable
 internal fun SettingsLink(icon: ImageVector, title: String, value: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, null, tint = WeColors.Action, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(title, color = WeColors.TextPrimary, fontSize = 16.sp)
-        Spacer(Modifier.width(8.dp))
-        Text(value, modifier = Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = WeColors.TextSecondary)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = WeColors.TextHint)
-    }
+    MochiListRow(
+        title = title,
+        value = value,
+        leading = { Icon(icon, null, tint = WeColors.Action) },
+        chevron = true,
+        onClick = onClick
+    )
 }
 
 private val photoColor = Color(0xFF486FA3)
@@ -68,7 +58,7 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         }
         return
     }
-    Column(Modifier.fillMaxWidth().background(Color.White).padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(20.dp)) {
         Text("本机数据占用", fontSize = 14.sp, color = WeColors.TextSecondary)
         Text(formatBytes(usage.totalBytes), fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(16.dp))
@@ -80,7 +70,7 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         }
     }
     SectionHeader("聊天记录")
-    Column(Modifier.fillMaxWidth().background(Color.White)) {
+    Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
         var managing by remember { mutableStateOf(false) }
         if (managing) HistoryManager({ managing = false }, onChanged)
         StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
@@ -89,7 +79,7 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
             fontSize = 13.sp, color = WeColors.TextSecondary)
     }
     SectionHeader("可清理的缓存")
-    Column(Modifier.fillMaxWidth().background(Color.White)) {
+    Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
         StorageRow("聊天图片", usage.imageBytes, photoColor, !clearing) { confirm = MediaKind.IMAGE }
         WeDivider(36.dp)
         StorageRow("头像", usage.avatarBytes, avatarColor, !clearing) { confirm = MediaKind.AVATAR }

@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "ink.qingwu.changting.data.CryptoTestRunner"
-        versionCode = 12
-        versionName = "1.10.0"
+        versionCode = 13
+        versionName = "1.11.0"
     }
 
     buildFeatures {
@@ -41,8 +41,9 @@ android {
 }
 
 dependencies {
+    implementation("io.github.feice11:mochi-ios:0.8.8")
     implementation("org.matrix.rustcomponents:crypto-android:26.12.17")
-    implementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.02.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")

@@ -102,7 +102,7 @@ fun RoomActionScreen(target: String, back: () -> Unit, open: (String) -> Unit) {
                     color = WeColors.TextSecondary, fontSize = 13.sp)
                 LazyColumn {
                     items(rooms.filter { it.hidden }, key = { it.roomId }) { room ->
-                        Row(Modifier.fillMaxWidth().background(Color.White).clickable { open(room.roomId) }.padding(16.dp),
+                        Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { open(room.roomId) }.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             WeAvatar(room.avatarUrl, room.name, 40.dp)
                             Text(room.name, Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -157,7 +157,7 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
                 }
             }) { Text(if (busy) "创建中" else "创建", fontWeight = FontWeight.Medium) }
         }
-        Column(Modifier.background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp)) {
             OutlinedTextField(name, { name = it; error = null }, singleLine = true, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), label = { Text("房间名称") })
             Text("仅受邀成员可加入，也可以暂不邀请。", Modifier.padding(top = 8.dp),
@@ -171,15 +171,15 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
             placeholder = { Text("搜索联系人或输入完整 Matrix ID", fontSize = 14.sp) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, "清空搜索") } },
-            colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Color.White,
-                focusedContainerColor = Color.White, unfocusedBorderColor = Color.Transparent))
+            colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = WeColors.ListBg,
+                focusedContainerColor = WeColors.ListBg, unfocusedBorderColor = Color.Transparent))
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             if (candidates.isEmpty()) item {
                 EmptyState("没有匹配的联系人", "可输入 @用户名:服务器 再勾选邀请", Modifier.fillMaxWidth().padding(20.dp))
             }
             items(candidates, key = { it.userId }) { person ->
                 val checked = person.userId in selected
-                Row(Modifier.fillMaxWidth().background(Color.White)
+                Row(Modifier.fillMaxWidth().background(WeColors.ListBg)
                     .toggleable(checked, enabled = !busy, role = Role.Checkbox) { add ->
                         selected = if (add) selected + person.userId else selected - person.userId
                         error = null

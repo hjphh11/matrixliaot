@@ -17,10 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,7 +58,7 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
             }
         }
     }
-    Row(Modifier.fillMaxWidth().background(Color.White).clickable(enabled = !busy, role = Role.Button,
+    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable(enabled = !busy, role = Role.Button,
         onClickLabel = "更换头像") { picker.launch("image/*") }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (room == null) "头像" else "群头像", Modifier.weight(1f), fontSize = 16.sp)

@@ -1,7 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiSwitch
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Switch
 import androidx.compose.ui.text.style.TextAlign
 import ink.qingwu.changting.data.RoomAccess
 import ink.qingwu.changting.data.Member
@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -36,7 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -172,7 +170,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             if (memberError != null) item { TextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
             if (visible.isEmpty() && query.isNotBlank()) item { Text("未找到成员", Modifier.padding(16.dp)) }
             items(visible.chunked(5)) { row ->
-                Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
                     row.forEach { m ->
                         val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
                         Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
@@ -190,7 +188,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             }
             if (allMembers) return@LazyColumn
             item {
-                TextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(Color.White)) {
+                TextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                     Text("查看全部成员与搜索  ›", color = WeColors.TextSecondary)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -199,7 +197,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                         EditDetail("群聊名称", room.name) { repo.rename(it, roomId) }
                     else DetailRow("群聊名称", room.name)
                     if (session != null && rights?.allowed(self, "m.room.avatar") == true) EditableAvatar(requireNotNull(session), room)
-                    else Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("群头像", Modifier.weight(1f)); WeAvatar(room.avatarUrl, room.name, 44.dp)
                     }
                     if (rights?.allowed(self, "m.room.topic") == true)
@@ -210,10 +208,10 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 Spacer(Modifier.height(10.dp))
                 DetailRow("查找聊天记录", "") { searchHistory = true }
                 if (room != null) {
-                    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp),
+                    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("置顶聊天", Modifier.weight(1f))
-                        Switch(room.pinned, { repo.setPinned(roomId, it) })
+                        MochiSwitch(room.pinned, { repo.setPinned(roomId, it) })
                     }
                     if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
                     else if (rights?.allowed(self, "m.room.encryption") == true)
@@ -223,7 +221,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             }
             item {
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+                Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("聊天记录", fontSize = 15.sp, color = WeColors.TextPrimary)
@@ -247,7 +245,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 item {
                     Spacer(Modifier.height(16.dp))
                     Box(
-                        Modifier.fillMaxWidth().background(Color.White)
+                        Modifier.fillMaxWidth().background(WeColors.ListBg)
                             .clickable(enabled = !leaving) { confirmLeave = true }
                             .padding(vertical = 15.dp),
                         contentAlignment = Alignment.Center
@@ -283,7 +281,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             dismissButton = {
                 TextButton(onClick = { confirmLeave = false }) { Text("取消", color = WeColors.TextSecondary) }
             },
-            containerColor = Color.White
+            containerColor = WeColors.ListBg
         )
     }
 }

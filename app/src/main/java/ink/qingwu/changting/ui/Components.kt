@@ -1,33 +1,28 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiHorizontalDivider
+import ui.feice.mochi.basic.MochiBadge
+import ui.feice.mochi.navigation.MochiTitleBar
+import ui.feice.mochi.navigation.MochiBackButton
 import kotlinx.coroutines.flow.first
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -131,93 +126,30 @@ fun WeAvatar(
     }
 }
 
-/** 仿微信顶部栏：返回箭头 + 居中标题（可带副标题）+ 右侧操作区。 */
 @Composable
 fun WeTopBar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
-    wideActions: Boolean = false,
-    right: @Composable RowScope.() -> Unit = {}
+    right: (@Composable RowScope.() -> Unit)? = null
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WeColors.BarBg)
-            .statusBarsPadding()
-    ) {
-        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            if (onBack != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(48.dp)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
-                        tint = WeColors.TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = if (wideActions) 100.dp else 56.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = title,
-                    color = WeColors.TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        color = WeColors.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = right
-            )
-        }
-    }
+    MochiTitleBar(
+        title = title,
+        subtitle = subtitle,
+        navigationIcon = if (onBack == null) null else ({ MochiBackButton(onClick = onBack) }),
+        actions = right
+    )
+}
+
+internal fun unreadLabel(count: Int): String? = when {
+    count <= 0 -> null
+    count > 99 -> "99+"
+    else -> count.toString()
 }
 
 @Composable
 fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
-    if (count <= 0) return
-    val diameter = when {
-        count < 10 -> 18.dp
-        count < 100 -> 20.dp
-        else -> 22.dp
-    }
-    // Keep the label inside the circle even with a large system font scale.
-    val labelSize = with(LocalDensity.current) { (if (count > 99) 10.dp else 11.dp).toSp() }
-    Box(
-        modifier = modifier.requiredSize(diameter).background(WeColors.Badge, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = if (count > 99) "99+" else count.toString(),
-            color = Color.White,
-            fontSize = labelSize,
-            lineHeight = labelSize,
-            softWrap = false,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-    }
+    MochiBadge(unreadLabel(count), modifier)
 }
 
 @Composable
@@ -227,11 +159,7 @@ fun RedDot(modifier: Modifier = Modifier) {
 
 @Composable
 fun WeDivider(indent: Dp = 0.dp) {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = indent),
-        thickness = 0.6.dp,
-        color = WeColors.Divider
-    )
+    MochiHorizontalDivider(Modifier.padding(start = indent))
 }
 
 @Composable

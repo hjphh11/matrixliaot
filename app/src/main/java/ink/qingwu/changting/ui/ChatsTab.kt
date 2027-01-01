@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -40,7 +41,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
+fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPadding: PaddingValues) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     fun toggleSearch() { query = ""; searching = !searching }
@@ -62,7 +63,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                 repo.hideRoom(room.roomId, clearHistory = true)
             }) { Text("删除", color = WeColors.ErrorText) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
-            containerColor = Color.White
+            containerColor = WeColors.ListBg
         )
     }
     val sync by repo.syncState.collectAsStateWithLifecycle()
@@ -71,7 +72,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
-        WeTopBar(wideActions = true, title = if (unread > 0) "长亭（$unread）" else "长亭") {
+        WeTopBar(title = if (unread > 0) "长亭（$unread）" else "长亭") {
             SearchToggle(searching, ::toggleSearch)
             RoomActionsMenu(onAction)
         }
@@ -96,7 +97,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                     Banner("连接已断开：${sync.error}（正在自动重试）", WeColors.WarnBg, WeColors.WarnText)
                 } else if (!sync.connected) {
                     Box(
-                        Modifier.fillMaxWidth().background(Color(0xFFF7F7F7)).padding(vertical = 5.dp),
+                        Modifier.fillMaxWidth().background(WeColors.InputBg).padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text("正在同步…", color = WeColors.TextSecondary, fontSize = 12.sp)
@@ -107,7 +108,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                     EmptyState("未找到会话", "请更换搜索关键词", Modifier.fillMaxSize())
                 } else if (rooms.isEmpty()) {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -118,7 +119,7 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                         )
                     }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
                         items(rooms, key = { it.roomId }) { room ->
                             if (room.membership == "invite") {
                                 InviteRow(
@@ -157,7 +158,7 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (room.pinned || expanded) Color(0xFFF0F0F0) else WeColors.ListBg)
+                .background(if (room.pinned || expanded) WeColors.InputBg else WeColors.ListBg)
                 .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -228,7 +229,7 @@ private fun InviteRow(room: RoomSummary, onAccept: () -> Unit, onDecline: () -> 
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFFF2F3F5))
+                        .background(WeColors.InputBg)
                         .clickable(onClick = onDecline)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center

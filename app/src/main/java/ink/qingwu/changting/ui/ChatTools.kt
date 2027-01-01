@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
@@ -23,7 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +64,7 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
         }
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.White).imePadding()) {
+        Column(Modifier.fillMaxSize().background(WeColors.ListBg).imePadding()) {
             Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).background(WeColors.ChatBg, RoundedCornerShape(10.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -122,14 +122,13 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
 
 @Composable
 internal fun DetailRow(label: String, value: String, click: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().background(Color.White)
-        .then(if (click == null) Modifier else Modifier.clickable(onClick = click))
-        .heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 16.sp)
-        Text(value, Modifier.weight(1f).padding(start = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End, color = WeColors.TextSecondary, fontSize = 14.sp)
-        if (click != null) Icon(Icons.Outlined.ChevronRight, null, tint = WeColors.TextHint)
-    }
+    MochiListRow(
+        title = label,
+        value = value,
+        onClick = click,
+        chevron = click != null,
+        modifier = Modifier.background(WeColors.ListBg)
+    )
     WeDivider(16.dp)
 }
 
@@ -212,7 +211,7 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
 @Composable
 internal fun PinStrip(room: String, ids: List<String>, messages: Map<String, Message>, revision: Long, jump: (String) -> Unit) {
     var expanded by remember(room) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.PushPin, "群置顶", tint = WeColors.Action, modifier = Modifier.size(18.dp))
         LazyColumn(Modifier.weight(1f).heightIn(max = 220.dp)) {
             items(if (expanded) ids.reversed() else ids.takeLast(1), key = { it }) { id ->

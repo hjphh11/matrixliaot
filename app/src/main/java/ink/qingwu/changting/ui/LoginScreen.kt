@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -100,7 +101,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.White).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Box(Modifier.fillMaxSize().background(WeColors.ListBg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(
             Modifier
                 .align(Alignment.TopCenter)
@@ -208,16 +209,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
 
             Spacer(Modifier.height(26.dp))
 
-            // 登录按钮
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(WeColors.Action)
-                    .clickable(enabled = !loading, onClick = submit),
-                contentAlignment = Alignment.Center
-            ) {
+            MochiButton(onClick = submit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                 if (loading) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)

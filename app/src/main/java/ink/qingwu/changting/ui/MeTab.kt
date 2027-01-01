@@ -1,5 +1,8 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.basic.MochiSwitch
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -31,8 +34,6 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +60,7 @@ import ink.qingwu.changting.data.mxidLocalpart
 import ink.qingwu.changting.util.TimeFormat
 
 @Composable
-fun MeTab() {
+fun MeTab(contentPadding: PaddingValues) {
     val repo = LocalRepo.current
     val context = LocalContext.current
     val session by repo.session.collectAsStateWithLifecycle()
@@ -86,7 +87,7 @@ fun MeTab() {
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
         WeTopBar(page.title, onBack = if (page == SettingsPage.MAIN) null else back)
         PageTransition(page, { if (it == SettingsPage.MAIN) 0 else 1 }) { visible ->
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding)) {
                 when (visible) {
                     SettingsPage.PROFILE -> {
                         Spacer(Modifier.height(12.dp))
@@ -103,7 +104,7 @@ fun MeTab() {
                     SettingsPage.MAIN -> {
                         Spacer(Modifier.height(12.dp))
 
-                        Row(Modifier.fillMaxWidth().background(Color.White).clickable { page = SettingsPage.PROFILE }
+                        Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { page = SettingsPage.PROFILE }
                             .padding(horizontal = 18.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                             WeAvatar(s.avatarUrl, s.displayName ?: s.userId, 64.dp, corner = 9.dp)
                             Spacer(Modifier.width(16.dp))
@@ -120,31 +121,28 @@ fun MeTab() {
                             Text("›", color = WeColors.TextHint, fontSize = 26.sp)
                         }
                         Spacer(Modifier.height(8.dp))
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        MochiListSection(Modifier.padding(horizontal = 16.dp)) {
                             SettingsLink(Icons.Outlined.Notifications, SettingsPage.NOTIFICATIONS.title,
                                 when { !pushEnabled -> "已关闭"; !notifAllowed -> "未授权"; else -> "已开启" }
                             ) { page = SettingsPage.NOTIFICATIONS }
-                            WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Storage, SettingsPage.STORAGE.title,
                                 usage?.let { formatBytes(it.totalBytes) } ?: "计算中…"
                             ) { page = SettingsPage.STORAGE }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        MochiListSection(Modifier.padding(horizontal = 16.dp)) {
                             SettingsLink(Icons.Outlined.Sync, SettingsPage.SYNC.title,
                                 when { sync.error != null -> "正在重连"; sync.connected -> "在线"; else -> "连接中" }
                             ) { page = SettingsPage.SYNC }
-                            WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Dns, SettingsPage.SERVER.title, s.profile.serverName) {
                                 page = SettingsPage.SERVER
                             }
-                            WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.SystemUpdate, SettingsPage.UPDATE.title,
                                 "当前版本 " + ink.qingwu.changting.BuildConfig.VERSION_NAME) { page = SettingsPage.UPDATE }
                         }
                         Spacer(Modifier.height(18.dp))
                         Box(
-                            Modifier.fillMaxWidth().background(Color.White).clickable { confirmLogout = true }.padding(vertical = 15.dp),
+                            Modifier.fillMaxWidth().background(WeColors.ListBg).clickable { confirmLogout = true }.padding(vertical = 15.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text("退出登录", fontSize = 16.sp, color = WeColors.ErrorText)
@@ -162,7 +160,7 @@ fun MeTab() {
                     SettingsPage.STORAGE -> StorageSettings(usage) { usage = it }
                     SettingsPage.NOTIFICATIONS -> {
                         Spacer(Modifier.height(10.dp))
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -173,7 +171,7 @@ fun MeTab() {
                                     Text("退到后台也保持连接，新消息弹出系统通知", fontSize = 12.sp, color = WeColors.TextSecondary)
                                 }
                                 Spacer(Modifier.width(12.dp))
-                                Switch(
+                                MochiSwitch(
                                     checked = pushEnabled,
                                     onCheckedChange = { checked ->
                                         if (checked && Build.VERSION.SDK_INT >= 33 &&
@@ -184,13 +182,6 @@ fun MeTab() {
                                         }
                                         repo.setPushEnabled(checked)
                                     },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = WeColors.Green,
-                                        uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = Color(0xFFD9D9D9),
-                                        uncheckedBorderColor = Color.Transparent
-                                    )
                                 )
                             }
                             WeDivider(16.dp)
@@ -281,7 +272,7 @@ fun MeTab() {
                     }
                     SettingsPage.SYNC -> {
                         Spacer(Modifier.height(10.dp))
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                             InfoRow(
                                 "同步状态",
                                 when {
@@ -301,7 +292,7 @@ fun MeTab() {
                     }
                     SettingsPage.SERVER -> {
                         Spacer(Modifier.height(10.dp))
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                             InfoRow("服务器", s.profile.baseUrl)
                             WeDivider(16.dp)
                             InfoRow("服务端", s.profile.serverVersion ?: "未知")
@@ -317,7 +308,7 @@ fun MeTab() {
                         }
                         Spacer(Modifier.height(8.dp))
 
-                        Column(Modifier.fillMaxWidth().background(Color.White)) {
+                        Column(Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                             Row(
                                 Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -330,7 +321,7 @@ fun MeTab() {
                                 Text(if (expanded) "收起" else "展开", fontSize = 13.sp, color = WeColors.Link)
                             }
                             if (expanded) {
-                                Column(Modifier.fillMaxWidth().background(Color(0xFFFAFAFA)).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                Column(Modifier.fillMaxWidth().background(WeColors.InputBg).padding(horizontal = 16.dp, vertical = 10.dp)) {
                                     Text(
                                         "服务器声明的规范版本：${s.profile.specVersions.joinToString("、")}",
                                         fontSize = 12.sp, color = WeColors.TextSecondary, lineHeight = 16.sp
@@ -369,7 +360,7 @@ fun MeTab() {
             dismissButton = {
                 TextButton(onClick = { confirmLogout = false }) { Text("取消", color = WeColors.TextSecondary) }
             },
-            containerColor = Color.White
+            containerColor = WeColors.ListBg
         )
     }
 }

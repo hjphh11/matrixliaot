@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ui.feice.mochi.basic.MochiComposerIconButton
+import ui.feice.mochi.basic.MochiButton
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -283,7 +285,6 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
-            wideActions = !selecting,
             title = if (selecting) "已选择 ${selection.size} 条" else title,
             subtitle = if (selecting) null else subtitle,
             onBack = { if (selecting) selection = emptySet() else onBack() },
@@ -610,7 +611,7 @@ private fun MessageRow(
                     reactions.forEach { (key, count) ->
                         Box(
                             Modifier.padding(end = 4.dp).clip(RoundedCornerShape(4.dp))
-                                .background(Color.White).padding(horizontal = 6.dp, vertical = 2.dp)
+                                .background(WeColors.ListBg).padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(if (count > 1) "$key $count" else key, fontSize = 12.sp, color = WeColors.TextSecondary)
                         }
@@ -679,7 +680,7 @@ private fun InputBar(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            IconButton(toggleVoice) {
+            MochiComposerIconButton(toggleVoice) {
                 Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
@@ -693,7 +694,7 @@ private fun InputBar(
                     .onFocusChanged { if (it.isFocused) onFocus() }
                     .heightIn(min = 48.dp, max = 110.dp)
                     .clip(RoundedCornerShape(5.dp))
-                    .background(Color.White)
+                    .background(WeColors.ListBg)
                     .padding(horizontal = 10.dp, vertical = 12.dp),
                 textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary, lineHeight = 21.sp),
                 cursorBrush = SolidColor(WeColors.Green),
@@ -707,29 +708,18 @@ private fun InputBar(
                     }
                 }
             )
-            IconButton({ onTogglePanel(1) }) {
+            MochiComposerIconButton({ onTogglePanel(1) }) {
                 Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
                     if (panel == 1) "切换键盘" else "表情",
                     if (panel == 1) Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp)
                     else Modifier.size(31.dp))
             }
             if (!voice && draft.isNotBlank()) {
-                Box(
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(WeColors.Action)
-                        .clickable(onClick = onSend)
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("发送", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                MochiButton(onClick = onSend) {
+                    Text("发送", color = Color.White)
                 }
             } else {
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).clickable { onTogglePanel(2) },
-                    contentAlignment = Alignment.Center
-                ) {
+                MochiComposerIconButton(onClick = { onTogglePanel(2) }) {
                     Icon(
                         imageVector = Icons.Outlined.AddCircleOutline,
                         contentDescription = "更多",
@@ -837,7 +827,7 @@ private fun PlusPanel(onPickImage: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Color.White),
+                Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(WeColors.ListBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

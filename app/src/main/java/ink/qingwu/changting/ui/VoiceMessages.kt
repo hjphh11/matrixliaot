@@ -1,5 +1,6 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,7 +84,7 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         tip(if (it) "请再次按住说话" else "请允许使用麦克风")
     }
-    Box(modifier.height(48.dp).background(if (recording) WeColors.Action else androidx.compose.ui.graphics.Color.White,
+    Box(modifier.height(48.dp).background(if (recording) WeColors.Action else WeColors.ListBg,
         RoundedCornerShape(7.dp)).pointerInput(resumed, transcribing) {
         if (!resumed || transcribing) return@pointerInput
         awaitEachGesture {
@@ -285,11 +286,12 @@ internal fun AudioBubble(m: Message, mine: Boolean, playing: Boolean) {
         verticalAlignment = Alignment.CenterVertically) {
         val label = seconds?.let { "$it″" } ?: "音频"
         if (mine) Text(label, fontSize = 16.sp)
+        val waveColor = LocalContentColor.current
         Canvas(Modifier.padding(horizontal = 5.dp).size(20.dp).graphicsLayer { scaleX = if (mine) -1f else 1f }) {
             val origin = Offset(size.width * .12f, center.y)
             for (i in 1..frame) {
                 val r = size.width * i * .255f
-                drawArc(Color.Black, -42f, 84f, false, Offset(origin.x - r, origin.y - r), Size(2*r, 2*r),
+                drawArc(waveColor, -42f, 84f, false, Offset(origin.x - r, origin.y - r), Size(2*r, 2*r),
                     style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
             }
         }
