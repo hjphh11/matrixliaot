@@ -12,8 +12,9 @@ android {
         applicationId = "ink.qingwu.changting"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.9.0"
+        testInstrumentationRunner = "ink.qingwu.changting.data.CryptoTestRunner"
+        versionCode = 12
+        versionName = "1.10.0"
     }
 
     buildFeatures {
@@ -40,6 +41,7 @@ android {
 }
 
 dependencies {
+    implementation("org.matrix.rustcomponents:crypto-android:26.12.17")
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

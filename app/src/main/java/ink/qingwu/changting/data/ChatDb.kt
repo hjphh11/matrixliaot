@@ -181,6 +181,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
             execSQL("DELETE FROM members WHERE room_id=?", arrayOf(roomId))
             execSQL("DELETE FROM rooms WHERE room_id=?", arrayOf(roomId))
             clearRoomHistory(roomId)
+            removeMeta("pins:$roomId")
             removeMeta("hidden:$roomId")
             removeMeta("cleared:$roomId")
             val deleted = "deleted:${roomId.length}:$roomId:"
@@ -191,7 +192,10 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     @Synchronized
     fun clearRoomHistory(roomId: String, keepPinned: Boolean = false) {
         writableDatabase.apply {
+            execSQL("DELETE FROM meta WHERE key IN (SELECT 'duration:'||event_id FROM messages WHERE room_id=?)", arrayOf(roomId))
+            execSQL("DELETE FROM meta WHERE key IN (SELECT 'cipher:'||event_id FROM messages WHERE room_id=?)", arrayOf(roomId))
             delete("messages", "room_id=?", arrayOf(roomId))
+            execSQL("DELETE FROM meta WHERE key LIKE 'secure:%' AND key NOT IN (SELECT media_url FROM messages WHERE media_url IS NOT NULL)")
             execSQL("UPDATE rooms SET last_ts=0,last_body='',last_sender=NULL,last_event_id=NULL,unread=0,highlight=0 WHERE room_id=?", arrayOf(roomId))
             if (!keepPinned) removeMeta("pinned:$roomId")
             removeMeta("unread:$roomId")
@@ -495,6 +499,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun deleteMessage(message: Message) {
+        removeMeta("cipher:${message.eventId}")
+        removeMeta("duration:${message.eventId}")
         writableDatabase.delete("messages", "room_id=? AND event_id=?", arrayOf(message.roomId, message.eventId))
         if (message.status == "sent") putMeta("deleted:${message.roomId.length}:${message.roomId}:${message.eventId}", "1")
     }
@@ -509,18 +515,35 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     ).use { if (it.moveToFirst()) it.toMessage() else null }
 
     @Synchronized
-    fun searchHistory(room: String, query: String): List<Message> = readableDatabase.rawQuery(
+    fun searchHistory(room: String, query: String, category: String, start: Long, end: Long): List<Message> = readableDatabase.rawQuery(
         """SELECT * FROM messages WHERE room_id=? AND redacted=0 AND kind NOT IN ('reaction','system','encrypted')
-            AND (instr(lower(body),lower(?))>0 OR instr(lower(sender_name),lower(?))>0)
-            ORDER BY ts DESC, rowid DESC""", arrayOf(room, query, query)
+            AND ts>=? AND ts<? AND (instr(lower(body),lower(?))>0 OR instr(lower(sender_name),lower(?))>0)
+            ORDER BY ts DESC, rowid DESC""", arrayOf(room, start.toString(), end.toString(), query, query)
     ).use { cursor ->
         buildList {
             while (size < 200 && cursor.moveToNext()) {
                 val message = cursor.toMessage()
+                val matches = when (category) {
+                    "图片与视频" -> message.kind == "image" || message.kind == "video"
+                    "文件" -> message.kind == "file"
+                    "音乐与音频" -> message.kind == "audio"
+                    "链接" -> message.body.contains("https://", true) || message.body.contains("http://", true)
+                    "合并记录" -> message.bundle != null
+                    "引用" -> message.relatesTo != null || message.fallback != null
+                    else -> true
+                }
+                if (!matches) continue
                 if (message.body.contains(query, true) || message.senderName.contains(query, true)) add(message)
             }
         }
     }
+
+    @Synchronized
+    fun pendingEncrypted(): List<Message> = readableDatabase.rawQuery(
+        "SELECT messages.*,meta.value AS cipher FROM messages JOIN meta ON meta.key='cipher:'||event_id WHERE kind='encrypted' AND redacted=0", null
+    ).use { cursor -> buildList {
+        while (cursor.moveToNext()) add(cursor.toMessage().copy(body = cursor.getString(cursor.getColumnIndexOrThrow("cipher"))))
+    } }
 
     @Synchronized
     fun historyCounts(): Map<String, Long> = readableDatabase.rawQuery(
@@ -560,6 +583,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun redactMessage(eventId: String) {
+        removeMeta("cipher:$eventId")
+        removeMeta("duration:$eventId")
         writableDatabase.execSQL("UPDATE messages SET redacted=1, body='', bundle=NULL, media_url=NULL, filename=NULL WHERE event_id=?", arrayOf(eventId))
     }
 

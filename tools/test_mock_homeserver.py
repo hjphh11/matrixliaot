@@ -92,9 +92,12 @@ class RoomTests(unittest.TestCase):
     def test_room_settings(self):
         path = f"rooms/!lobby:{mock.SERVER}/state"
         for kind, body in [("m.room.name", {"name": "新房间"}),
+                           ("m.room.pinned_events", {"pinned": ["$one", "$two"]}),
+                           ("m.room.pinned_events", {"pinned": []}),
                            ("m.room.avatar", {"url": f"mxc://{mock.SERVER}/avatar_lobby"}),
                            ("m.room.power_levels", {"users": {mock.SELF: 100, "@lin:10.0.2.2": 50}})]:
             self.api(path + "/" + kind + "/", body, method="PUT")
+            self.assertEqual(body, self.api(path + "/" + kind + "/"))
             state = self.api(path)
             self.assertEqual([body], [e["content"] for e in state if e["type"] == kind])
 

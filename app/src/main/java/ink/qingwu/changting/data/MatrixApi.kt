@@ -293,8 +293,23 @@ class MatrixApi(
 
     // ---------------------------------------------------------------- 发消息 / 状态
 
-    suspend fun sendMessage(roomId: String, txnId: String, content: JsonObject): String = withContext(Dispatchers.IO) {
-        val url = cs("/rooms/${enc(roomId)}/send/m.room.message/${enc(txnId)}")
+    internal fun keyRequest(path: String, body: String, put: Boolean): String {
+        val raw = send(if (put) "PUT" else "POST", cs(path), jsonBody = body)
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        return String(raw.bytes)
+    }
+
+    suspend fun stateContent(room: String, type: String): JsonObject? = withContext(Dispatchers.IO) {
+        val raw = send("GET", cs("/rooms/${enc(room)}/state/${enc(type)}/"))
+        if (raw.code == 404 && runCatching { Json.parseToJsonElement(String(raw.bytes)).jsonObject.str("errcode") }.getOrNull() == "M_NOT_FOUND")
+            return@withContext null
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
+    suspend fun sendMessage(roomId: String, txnId: String, content: JsonObject, encrypted: Boolean = false): String = withContext(Dispatchers.IO) {
+        val type = if (encrypted) "m.room.encrypted" else "m.room.message"
+        val url = cs("/rooms/${enc(roomId)}/send/$type/${enc(txnId)}")
         val raw = send("PUT", url, jsonBody = content.toString())
         if (raw.code !in 200..299) throw errorFrom(raw)
         Json.parseToJsonElement(String(raw.bytes)).jsonObject.str("event_id")

@@ -1,5 +1,16 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import java.time.LocalDate
+import java.time.ZoneId
 import ink.qingwu.changting.util.TimeFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,61 +47,118 @@ internal fun SearchField(value: String, hint: String, change: (String) -> Unit) 
 internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) -> Unit) {
     val repo = LocalRepo.current
     var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf<LocalDate?>(null) }
     var matches by remember { mutableStateOf<List<Message>?>(null) }
-    LaunchedEffect(query) {
+    val context = LocalContext.current
+    val focus = remember { FocusRequester() }
+    val zone = ZoneId.systemDefault()
+    val filtering = query.isNotBlank() || category.isNotEmpty() || date != null
+    LaunchedEffect(query, category, date) {
         matches = null
-        if (query.isNotBlank()) {
+        if (filtering) {
             kotlinx.coroutines.delay(180)
-            matches = repo.searchHistory(room, query.trim())
+            matches = repo.searchHistory(room, query.trim(), category,
+                date?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: 0,
+                date?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: Long.MAX_VALUE)
         }
     }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("查找聊天记录") }, text = {
-        Column {
-            SearchField(query, "消息内容或发送者") { query = it }
-            Text(when {
-                query.isBlank() -> "搜索本机已保存的消息"
-                matches == null -> "正在查找…"
-                matches.isNullOrEmpty() -> "未找到匹配的聊天记录"
-                else -> "最近 ${matches?.size} 条匹配消息"
-            }, fontSize = 12.sp, color = WeColors.TextSecondary)
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(matches.orEmpty()) { m ->
-                    Column(Modifier.fillMaxWidth().clickable { choose(m) }.padding(vertical = 10.dp)) {
-                        Text("${m.senderName} · ${TimeFormat.chatTime(m.ts)}", color = WeColors.Action, fontSize = 12.sp)
-                        Text(m.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.White).imePadding()) {
+            Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).background(WeColors.ChatBg, RoundedCornerShape(10.dp)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = WeColors.TextHint)
+                    Spacer(Modifier.width(6.dp))
+                    BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
+                        textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
+                        decorationBox = { inner -> if (query.isEmpty()) Text("搜索", color = WeColors.TextHint); inner() })
+                    if (filtering) Icon(Icons.Outlined.Close, "清空", Modifier.size(20.dp).clickable {
+                        query = ""; category = ""; date = null
+                    })
+                }
+                TextButton(dismiss) { Text("取消", color = WeColors.Link) }
+            }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            if (!filtering) {
+                Text("搜索指定内容", Modifier.fillMaxWidth().padding(top = 46.dp, bottom = 18.dp),
+                    textAlign = TextAlign.Center, color = WeColors.TextHint, fontSize = 14.sp)
+                listOf("日期", "图片与视频", "文件", "链接", "音乐与音频", "合并记录", "引用").chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        row.forEachIndexed { index, label ->
+                            if (index > 0) VerticalDivider(Modifier.height(16.dp))
+                            TextButton(modifier = Modifier.weight(1f), onClick = {
+                                if (label == "日期") {
+                                    val today = LocalDate.now()
+                                    android.app.DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) },
+                                        today.year, today.monthValue - 1, today.dayOfMonth).show()
+                                } else category = label
+                            }) { Text(label, color = WeColors.Link, fontSize = 15.sp) }
+                        }
+                        if (row.size < 3) Spacer(Modifier.weight((3 - row.size).toFloat()))
                     }
-                    HorizontalDivider(color = WeColors.Divider)
+                }
+            } else {
+                Text((date?.toString() ?: category.ifBlank { "本机记录" }) + " · " +
+                    (matches?.let { if (it.isEmpty()) "没有匹配的消息" else "最近 ${it.size} 条" } ?: "正在查找…"),
+                    Modifier.padding(16.dp), color = WeColors.TextHint, fontSize = 13.sp)
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    items(matches.orEmpty(), key = { it.eventId }) { m ->
+                        Row(Modifier.fillMaxWidth().clickable { choose(m) }.padding(14.dp)) {
+                            if (m.kind == "image") MatrixImage(m.mediaUrl, Modifier.size(48.dp), thumbPx = 240)
+                            else WeAvatar(repo.memberAvatar(room, m.sender), m.senderName, 42.dp)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text("${m.senderName} · ${TimeFormat.chatTime(m.ts)}", color = WeColors.Action, fontSize = 12.sp)
+                                Text(m.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        WeDivider(68.dp)
+                    }
                 }
             }
         }
-    }, confirmButton = { TextButton(dismiss) { Text("关闭") } })
+    }
 }
 
 @Composable
-internal fun RenameButton(initial: String, room: String? = null) {
-    val repo = LocalRepo.current
-    val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf<String?>(null) }
+internal fun DetailRow(label: String, value: String, click: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().background(Color.White)
+        .then(if (click == null) Modifier else Modifier.clickable(onClick = click))
+        .heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 16.sp)
+        Text(value, Modifier.weight(1f).padding(start = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End, color = WeColors.TextSecondary, fontSize = 14.sp)
+        if (click != null) Icon(Icons.Outlined.ChevronRight, null, tint = WeColors.TextHint)
+    }
+    WeDivider(16.dp)
+}
+
+@Composable
+internal fun EditDetail(title: String, initial: String, multiline: Boolean = false, save: suspend (String) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    DetailRow(title, initial.ifBlank { "未设置" }) { editing = true }
+    if (!editing) return
+    var value by remember { mutableStateOf(initial) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val title = if (room == null) "修改显示名字" else "修改房间名称"
-    IconButton({ name = initial; error = null }) { Icon(Icons.Outlined.Edit, title, tint = WeColors.Action) }
-    val value = name ?: return
-    AlertDialog(onDismissRequest = { if (!busy) name = null }, title = { Text(title) }, text = {
-        Column {
-            OutlinedTextField(value, { name = it }, singleLine = true, enabled = !busy)
-            error?.let { Text(it, color = WeColors.ErrorText) }
-        }
-    }, confirmButton = {
-        TextButton(enabled = !busy && value.isNotBlank() && value.trim() != initial, onClick = {
-            busy = true
-            scope.launch {
-                try { repo.rename(value.trim(), room); name = null }
-                catch (e: Exception) { error = e.message ?: "保存失败" }
-                finally { busy = false }
+    val scope = rememberCoroutineScope()
+    Dialog(onDismissRequest = { if (!busy) editing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
+            WeTopBar("修改$title", onBack = { if (!busy) editing = false }) {
+                TextButton(enabled = !busy && value.trim() != initial && (multiline || value.isNotBlank()), onClick = {
+                    busy = true
+                    scope.launch {
+                        try { save(value.trim()); editing = false }
+                        catch (e: Exception) { error = e.message ?: "保存失败" }
+                        finally { busy = false }
+                    }
+                }) { Text(if (busy) "保存中" else "完成") }
             }
-        }) { Text("保存") }
-    }, dismissButton = { TextButton({ name = null }, enabled = !busy) { Text("取消") } })
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
+                singleLine = !multiline, enabled = !busy, minLines = if (multiline) 4 else 1)
+            error?.let { Text(it, color = WeColors.ErrorText, modifier = Modifier.padding(16.dp)) }
+        }
+    }
 }
 
 @Composable
@@ -139,4 +207,21 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
             }
         }) { Text("确认删除", color = WeColors.ErrorText) } },
         dismissButton = { TextButton({ confirm = false }, enabled = !busy) { Text("取消") } })
+}
+
+@Composable
+internal fun PinStrip(room: String, ids: List<String>, messages: Map<String, Message>, revision: Long, jump: (String) -> Unit) {
+    var expanded by remember(room) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.PushPin, "群置顶", tint = WeColors.Action, modifier = Modifier.size(18.dp))
+        LazyColumn(Modifier.weight(1f).heightIn(max = 220.dp)) {
+            items(if (expanded) ids.reversed() else ids.takeLast(1), key = { it }) { id ->
+                val quote = quoteFor(room, id, messages[id], null, revision)
+                Text("${quote?.author.orEmpty()}：${quote?.text.orEmpty()}", Modifier.fillMaxWidth()
+                    .clickable { expanded = false; jump(id) }.padding(10.dp), fontSize = 14.sp,
+                    maxLines = if (expanded) 5 else 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开 ${ids.size}") }
+    }
 }

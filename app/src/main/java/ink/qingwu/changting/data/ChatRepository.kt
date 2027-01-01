@@ -63,6 +63,96 @@ class ChatRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private var api: MatrixApi? = null
+    @Volatile private var crypto: MatrixCrypto? = null
+    val pinnedEvents = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    private val pinLock = Mutex()
+    private fun rememberPins(room: String, state: JsonObject) {
+        val ids = state.arr("pinned").orEmpty().mapNotNull { it.strOrNull() }.distinct()
+        db.putMeta("pins:$room", state.toString())
+        pinnedEvents.update { it + (room to ids) }
+    }
+
+    suspend fun refreshPins(room: String) {
+        val client = api ?: return
+        db.getMeta("pins:$room")?.let {
+            if (room !in pinnedEvents.value) rememberPins(room, Json.parseToJsonElement(it).jsonObject)
+        }
+        pinLock.withLock {
+            val current = client.stateContent(room, "m.room.pinned_events") ?: buildJsonObject {}
+            if (api === client) rememberPins(room, current)
+        }
+    }
+
+    suspend fun pinEvent(room: String, id: String, pin: Boolean) = pinLock.withLock {
+        val client = api ?: error("请重新登录")
+        val state = client.stateContent(room, "m.room.pinned_events") ?: buildJsonObject {}
+        val ids = state.arr("pinned").orEmpty().mapNotNull { it.strOrNull() }.filter { it != id }
+        val next = JsonObject(state + ("pinned" to JsonArray((if (pin) ids + id else ids).map { JsonPrimitive(it) })))
+        client.putState(room, "m.room.pinned_events", next)
+        if (api === client) rememberPins(room, next)
+    }
+
+    suspend fun enableEncryption(room: String) {
+        val client = api ?: error("请重新登录")
+        val config = buildJsonObject { put("algorithm", MEGOLM) }
+        if (client.stateContent(room, "m.room.encryption") == null) client.putState(room, "m.room.encryption", config)
+        if (api === client) { db.setEncrypted(room); refreshFromDb() }
+    }
+
+    private suspend fun encryption(client: MatrixApi, room: String): JsonObject? {
+        check(api === client)
+        val config = client.stateContent(room, "m.room.encryption")
+        check(api === client && db.getRoom(room)?.membership == "join")
+        if (config == null) {
+            check(db.getRoom(room)?.encrypted == false) { "无法确认加密状态，已停止发送" }
+        } else {
+            db.setEncrypted(room)
+            check(config.str("algorithm") == MEGOLM) { "不支持此加密算法" }
+        }
+        return config
+    }
+
+    private fun encryptedContent(content: JsonObject): JsonObject {
+        val url = content.str("url") ?: return content
+        check(url.startsWith("secure:")) { "请重新发送加密附件" }
+        val descriptor = Json.parseToJsonElement(requireNotNull(db.getMeta(url)))
+        val fields = (content - "url").toMutableMap()
+        fields["file"] = descriptor
+        content.obj("m.new_content")?.let { fields["m.new_content"] = encryptedContent(it) }
+        return JsonObject(fields)
+    }
+
+    private suspend fun sendEvent(client: MatrixApi, room: String, txn: String, content: JsonObject): String {
+        val config = encryption(client, room)
+        val url = content.str("url")
+        if (config == null) {
+            check(url?.startsWith("secure:") != true && content.obj("file") == null)
+            return client.sendMessage(room, txn, content)
+        }
+        val clear = encryptedContent(content)
+        val encrypted = checkNotNull(crypto).encrypt(client, room, clear, config)
+        check(api === client)
+        return client.sendMessage(room, txn, encrypted, encrypted = true)
+    }
+
+    private fun storeFile(file: JsonObject): String {
+        val value = file.toString()
+        val key = "secure:" + java.util.Base64.getUrlEncoder().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray()))
+        db.putMeta(key, value)
+        return key
+    }
+
+    private suspend fun upload(client: MatrixApi, room: String, bytes: ByteArray, name: String, mime: String) =
+        if (encryption(client, room) == null) client.uploadMedia(bytes, name, mime)
+        else storeFile(EncryptedMedia.upload(client, bytes))
+
+    private suspend fun download(client: MatrixApi, url: String, thumb: Int? = null): ByteArray? {
+        if (!url.startsWith("secure:")) return client.downloadMedia(url, thumb)
+        val file = Json.parseToJsonElement(db.getMeta(url) ?: return null).jsonObject
+        val bytes = client.downloadMedia(file.str("url") ?: return null) ?: return null
+        return EncryptedMedia.decrypt(file, bytes)
+    }
     private var syncJob: Job? = null
     /** 下一轮 sync 是否走 timeout=0 的立即请求（下拉刷新 / 回到前台 / 手动重同步）。 */
     @Volatile
@@ -126,6 +216,7 @@ class ChatRepository(context: Context) {
         val mApi = MatrixApi(s.profile, s)
         mApi.onSessionUpdated = { updated -> saveSession(updated) }
         db.setSelf(s.userId)
+        crypto = MatrixCrypto(appContext, s.userId, s.deviceId)
         api = mApi
         startMediaCache()
         session.value = s
@@ -190,6 +281,7 @@ class ChatRepository(context: Context) {
             db.setSelf(full.userId)
             prefs.edit().remove("sync_since_${full.userId}").apply()
             directMap = HashMap()
+            crypto = MatrixCrypto(appContext, full.userId, full.deviceId)
             api = newApi
             startMediaCache()
             messages.value = emptyMap()
@@ -230,6 +322,10 @@ class ChatRepository(context: Context) {
         val old = api
         val oldSession = session.value
         api = null
+        val previousCrypto = crypto
+        crypto = null
+        pinnedEvents.value = emptyMap()
+        scope.launch { previousCrypto?.dispose() }
         val previous = media
         media = null
         prefs.edit().remove("media_id").apply()
@@ -578,7 +674,30 @@ class ChatRepository(context: Context) {
                 kickImmediate = false
                 val resp = mApi.sync(since = since, timeoutMs = if (immediate) 0 else 25000, filter = SYNC_FILTER)
                 val next = resp.str("next_batch")
+                if ("device_one_time_keys_count" in resp || "to_device" in resp || rooms.value.any { it.encrypted }) {
+                    try {
+                        crypto?.sync(mApi, resp)
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (!resp.obj("to_device")?.arr("events").isNullOrEmpty()) throw e
+                        Log.w(TAG, "Device synchronization failed: ${e.javaClass.simpleName}")
+                    }
+                }
+                if (api !== mApi) return
                 processSync(resp, initial, selfUserId)
+                if (!resp.obj("to_device")?.arr("events").isNullOrEmpty()) {
+                    for (pending in db.pendingEncrypted()) {
+                        val room = pending.roomId
+                        val event = Json.parseToJsonElement(pending.body).jsonObject
+                        val clear = crypto?.decrypt(room, event)
+                        if (clear != null && db.getMessage(pending.eventId)?.kind == "encrypted" && !db.deleted(room, pending.eventId)) {
+                            handleMessageEvent(room, event, clear, pending.eventId, pending.sender, pending.ts, true, selfUserId, true)
+                            db.removeMeta("cipher:${pending.eventId}")
+                            messageRevision.update { it + 1 }
+                        }
+                    }
+                    refreshFromDb()
+                }
                 if (!next.isNullOrBlank()) {
                     since = next
                     prefs.edit().putString("sync_since_$selfUserId", next).apply()
@@ -815,6 +934,7 @@ class ChatRepository(context: Context) {
         when (type) {
             "m.room.name" -> db.updateExplicitName(roomId, content.str("name")?.trim() ?: "")
             "m.room.avatar" -> db.setAvatar(roomId, content.str("url"))
+            "m.room.pinned_events" -> rememberPins(roomId, content)
             "m.room.topic" -> db.setTopic(roomId, content.str("topic") ?: "")
             "m.room.canonical_alias" -> db.setAlias(roomId, content.str("alias"))
             "m.room.encryption" -> db.setEncrypted(roomId)
@@ -852,6 +972,8 @@ class ChatRepository(context: Context) {
         if (!historical) ev.obj("unsigned")?.str("transaction_id")?.let { txn -> db.deleteLocalEcho(txn) }
 
         when (type) {
+            "m.room.avatar" -> if (!historical) db.setAvatar(roomId, content.str("url"))
+            "m.room.pinned_events" -> if (!historical) rememberPins(roomId, content)
             "m.room.member" -> handleMemberEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId)
             "m.room.name" -> {
                 val newName = content.str("name")?.trim() ?: ""
@@ -883,7 +1005,16 @@ class ChatRepository(context: Context) {
                 }
             }
             "m.room.encrypted" -> {
-                val msg = Message(eventId, roomId, sender, db.memberName(roomId, sender), ts, "encrypted", "🔒 加密消息", status = "sent")
+                db.setEncrypted(roomId)
+                val clear = crypto?.decrypt(roomId, ev)
+                if (clear != null) {
+                    handleMessageEvent(roomId, ev, clear, eventId, sender, ts, initial, selfUserId, historical)
+                    db.removeMeta("cipher:$eventId")
+                    return
+                }
+                if (db.getMessage(eventId)?.kind?.let { it != "encrypted" } == true) return
+                db.putMeta("cipher:$eventId", ev.toString())
+                val msg = Message(eventId, roomId, sender, db.memberName(roomId, sender), ts, "encrypted", "🔒 等待解密密钥", status = "sent")
                 db.upsertMessage(msg)
                 if (!historical) updatePreview(roomId, ts, "[加密消息]", sender, eventId)
                 if (!initial && sender != selfUserId) {
@@ -977,8 +1108,9 @@ class ChatRepository(context: Context) {
         val kind = kindOf(msgtype)
         val body = content.str("body") ?: content.str("filename") ?: ""
         val info = content.obj("info")
-        val mediaUrl = content.str("url")
+        val mediaUrl = content.obj("file")?.let { storeFile(it) } ?: content.str("url")?.takeIf { it.startsWith("mxc://") }
         val filename = content.str("filename") ?: if (kind in setOf("image", "video", "file", "audio")) body else null
+        if (kind == "audio") info?.long("duration")?.takeIf { it > 0 }?.let { db.putMeta("duration:$eventId", it.toString()) }
         val message = Message(
             eventId = eventId, roomId = roomId, sender = sender, senderName = db.memberName(roomId, sender),
             ts = ts, kind = kind, body = body, mediaUrl = mediaUrl, mime = info?.str("mimetype"),
@@ -1164,13 +1296,14 @@ class ChatRepository(context: Context) {
             val event = client.roomEvent(room, id)
             if (event.str("event_id") != id || event.str("room_id")?.let { it != room } == true || client !== api)
                 return@withContext missing
-            val content = event.obj("content") ?: return@withContext missing
+            val decoded = if (event.str("type") == "m.room.encrypted") crypto?.decrypt(room, event) else null
+            val content = decoded ?: event.obj("content") ?: return@withContext missing
             if (event.obj("unsigned")?.obj("redacted_because") != null || content.isEmpty())
                 return@withContext Quote("回复", "原消息已撤回")
             val sender = event.str("sender") ?: return@withContext missing
             val name = db.memberName(room, sender)
             when {
-                event.str("type") == "m.room.encrypted" -> Quote(name, "[加密消息]")
+                event.str("type") == "m.room.encrypted" && decoded == null -> Quote(name, "[加密消息]")
                 content.str("msgtype") == "m.image" -> Quote(name, "[图片]", content.str("url")?.takeIf { it.startsWith("mxc://") })
                 else -> Message(id, room, sender, name, 0, "text", content.str("body") ?: "").withoutReplyFallback().quote()
             }
@@ -1193,7 +1326,7 @@ class ChatRepository(context: Context) {
             "编辑" -> {
                 if (text.isBlank() || current.kind !in setOf("text", "image", "notice", "emote"))
                     throw MatrixException.local("无法编辑此消息")
-                client.sendMessage(room, newTxnId(), current.replacement(text))
+                sendEvent(client, room, newTxnId(), current.replacement(text))
             }
             "撤回" -> client.redact(room, id, newTxnId())
             "删除" -> if (current.status !in setOf("failed", "sent")) throw MatrixException.local("消息正在发送")
@@ -1252,7 +1385,7 @@ class ChatRepository(context: Context) {
     suspend fun forward(room: String, source: Message) = withContext(Dispatchers.IO) {
         val client = api ?: error("请重新登录")
         val target = db.getRoom(room)
-        check(target?.membership == "join" && !target.encrypted) { "无法向此聊天转发" }
+        check(target?.membership == "join") { "无法向此聊天转发" }
         val m = db.getMessage(source.eventId)
         check(m != null && m.copy(relatesTo = source.relatesTo) == source && m.canForward()) { "原消息已变化，请重新选择" }
         val content = buildJsonObject {
@@ -1297,17 +1430,18 @@ class ChatRepository(context: Context) {
         deliver(client, room, content)
     }
 
+    fun duration(id: String) = db.getMeta("duration:$id")?.toLongOrNull()
+
     suspend fun voiceBytes(url: String): ByteArray {
-        require(url.startsWith("mxc://"))
-        return api?.downloadMedia(url) ?: error("无法下载语音")
+        require(url.startsWith("mxc://") || url.startsWith("secure:"))
+        return api?.let { download(it, url) } ?: error("无法下载语音")
     }
 
     fun sendVoice(room: String, bytes: ByteArray, duration: Long, reply: String?) {
         val client = api ?: return
         scope.launch(Dispatchers.IO) {
             try {
-                check(db.getRoom(room)?.encrypted == false) { "暂不支持加密聊天" }
-                val url = client.uploadMedia(bytes, "voice.m4a", "audio/mp4")
+                val url = upload(client, room, bytes, "voice.m4a", "audio/mp4")
                 deliver(client, room, buildJsonObject {
                     put("msgtype", "m.audio")
                     put("body", "语音 ${(duration + 999) / 1000}″")
@@ -1326,13 +1460,14 @@ class ChatRepository(context: Context) {
 
     private suspend fun deliver(client: MatrixApi, room: String, content: JsonObject) {
         val target = db.getRoom(room)
-        check(api === client && target?.membership == "join" && !target.encrypted) { "当前无法发送" }
+        check(api === client && target?.membership == "join") { "当前无法发送" }
         val me = session.value?.userId ?: error("请重新登录")
-        val eventId = client.sendMessage(room, newTxnId(), content)
+        val eventId = sendEvent(client, room, newTxnId(), content)
         // Keep the destination visible even when sync is delayed.
         db.transaction {
             if (api === client && db.getMessage(eventId) == null && !db.deleted(room, eventId)) {
-                handleMessageEvent(room, buildJsonObject {}, content, eventId, me,
+                val local = if (content.str("url")?.startsWith("secure:") == true) encryptedContent(content) else content
+                handleMessageEvent(room, buildJsonObject {}, local, eventId, me,
                     System.currentTimeMillis(), initial = true, selfUserId = me, historical = false)
             }
         }
@@ -1341,7 +1476,7 @@ class ChatRepository(context: Context) {
 
     suspend fun saveImage(url: String, destination: Uri?) = withContext(Dispatchers.IO) {
         val bytes = when {
-            url.startsWith("mxc://") -> media?.originalImage(url) ?: api?.downloadMedia(url)
+            url.startsWith("mxc://") || url.startsWith("secure:") -> media?.originalImage(url) ?: api?.let { download(it, url) }
             url.startsWith("file://") -> readLocalBytes(url)
             else -> null
         } ?: error("无法读取图片")
@@ -1387,7 +1522,7 @@ class ChatRepository(context: Context) {
         refreshFromDb()
         scope.launch {
             try {
-                val eventId = mApi.sendMessage(roomId, txn, buildJsonObject {
+                val eventId = sendEvent(mApi, roomId, txn, buildJsonObject {
                     put("msgtype", "m.text")
                     put("body", body)
                 }.withReply(reply))
@@ -1438,7 +1573,7 @@ class ChatRepository(context: Context) {
                 db.updateRoomLast(roomId, now, "[图片]", s.userId, null)
                 refreshFromDb()
 
-                val mxc = mApi.uploadMedia(bytes, name, mime)
+                val mxc = upload(mApi, roomId, bytes, name, mime)
                 cache?.saveUpload(mxc, bytes)
                 db.updateLocalMedia(localId, mxc)
                 refreshFromDb()
@@ -1454,7 +1589,7 @@ class ChatRepository(context: Context) {
                         put("h", h)
                     })
                 }
-                val eventId = mApi.sendMessage(roomId, txn, content.withReply(reply))
+                val eventId = sendEvent(mApi, roomId, txn, content.withReply(reply))
                 db.confirmLocalEcho(localId, eventId)
                 localFile.delete()
             } catch (e: CancellationException) {
@@ -1494,9 +1629,9 @@ class ChatRepository(context: Context) {
                     }
                     "image" -> {
                         var mxc = m.mediaUrl
-                        if (mxc == null || !mxc.startsWith("mxc://")) {
+                        if (mxc == null || (!mxc.startsWith("mxc://") && !mxc.startsWith("secure:"))) {
                             val bytes = readLocalBytes(mxc) ?: throw MatrixException.local("本地图片已失效")
-                            mxc = mApi.uploadMedia(bytes, m.filename ?: "photo.jpg", m.mime ?: "image/jpeg")
+                            mxc = upload(mApi, roomId, bytes, m.filename ?: "photo.jpg", m.mime ?: "image/jpeg")
                             cache?.saveUpload(mxc, bytes)
                             db.updateLocalMedia(eventId, mxc)
                         }
@@ -1515,7 +1650,7 @@ class ChatRepository(context: Context) {
                     }
                     else -> throw MatrixException.local("暂不支持重试该类型消息")
                 }
-                val realId = mApi.sendMessage(roomId, txn, content.withReply(m.relatesTo))
+                val realId = sendEvent(mApi, roomId, txn, content.withReply(m.relatesTo))
                 db.confirmLocalEcho(eventId, realId)
                 if (m.kind == "image") File(appContext.cacheDir, "pending_${txn}.img").delete()
             } catch (e: CancellationException) {
@@ -1774,8 +1909,8 @@ class ChatRepository(context: Context) {
         if (pending != null) db.removeMeta(prefix + id)
     }
 
-    suspend fun searchHistory(room: String, query: String) = withContext(Dispatchers.IO) {
-        db.searchHistory(room, query)
+    suspend fun searchHistory(room: String, query: String, category: String, start: Long, end: Long) = withContext(Dispatchers.IO) {
+        db.searchHistory(room, query, category, start, end)
     }
 
     suspend fun historyCounts() = withContext(Dispatchers.IO) { db.historyCounts() }
@@ -1802,6 +1937,12 @@ class ChatRepository(context: Context) {
         val users = power.obj("users").orEmpty().toMutableMap()
         if (enable) users[user] = JsonPrimitive(50) else users.remove(user)
         client.putState(room, "m.room.power_levels", JsonObject(power + ("users" to JsonObject(users))))
+    }
+
+    suspend fun changeTopic(room: String, topic: String) = withContext(Dispatchers.IO) {
+        val client = api ?: error("请重新登录")
+        client.putState(room, "m.room.topic", buildJsonObject { put("topic", topic) })
+        if (client === api) { db.setTopic(room, topic); refreshFromDb() }
     }
 
     suspend fun rename(name: String, room: String?) = withContext(Dispatchers.IO) {
@@ -1871,8 +2012,8 @@ class ChatRepository(context: Context) {
             try {
                 when {
                     url.startsWith("file://") -> readLocalBytes(url)?.let { decodeImage(it, maxDim) }
-                    url.startsWith("mxc://") -> cache.load(url, kind, thumbPx,
-                        fetch = { client.downloadMedia(url, thumbPx) },
+                    url.startsWith("mxc://") || url.startsWith("secure:") -> cache.load(url, kind, thumbPx,
+                        fetch = { download(client, url, thumbPx) },
                         decode = { decodeImage(it, maxDim) })
                     else -> null
                 }

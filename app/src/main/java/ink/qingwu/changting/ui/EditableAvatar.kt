@@ -61,14 +61,13 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
             }
         }
     }
-    Box(Modifier.size(68.dp).clickable(enabled = !busy, role = Role.Button,
-        onClickLabel = "更换头像") { picker.launch("image/*") }) {
-        WeAvatar(if (room == null) session.avatarUrl else room.avatarUrl, room?.name ?: session.displayName ?: "我", 64.dp, corner = 8.dp)
-        Box(Modifier.align(Alignment.BottomEnd).background(Color.White, CircleShape).padding(2.dp)
-            .background(WeColors.Action, CircleShape).size(24.dp), contentAlignment = Alignment.Center) {
-            if (busy) CircularProgressIndicator(Modifier.size(15.dp), color = Color.White, strokeWidth = 2.dp)
-            else Icon(Icons.Outlined.PhotoCamera, "更换头像", Modifier.size(16.dp), tint = Color.White)
-        }
+    Row(Modifier.fillMaxWidth().background(Color.White).clickable(enabled = !busy, role = Role.Button,
+        onClickLabel = "更换头像") { picker.launch("image/*") }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(if (room == null) "头像" else "群头像", Modifier.weight(1f), fontSize = 16.sp)
+        WeAvatar(if (room == null) session.avatarUrl else room.avatarUrl, room?.name ?: session.displayName ?: "我", 44.dp, corner = 6.dp)
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else Text(" ›", color = WeColors.TextHint, fontSize = 24.sp)
     }
     preview?.let { bitmap ->
         var zoom by remember(bitmap) { mutableFloatStateOf(1f) }

@@ -112,6 +112,7 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
         return
     }
 
+    var locateEvent by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pages = rememberSaveableStateHolder()
     PageTransition(route, { path ->
         when {
@@ -126,11 +127,14 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
                 visible.startsWith("chat:") -> ChatScreen(
                     roomId = roomId,
                     onBack = { route = "home" },
+                    locateEvent = locateEvent?.takeIf { it.first == roomId }?.second,
+                    located = { locateEvent = null },
                     onOpenInfo = { route = "info:$roomId" }
                 )
                 visible.startsWith("info:") -> RoomInfoScreen(
                     roomId = roomId,
                     onBack = { route = "chat:$roomId" },
+                    locate = { locateEvent = roomId to it; route = "chat:$roomId" },
                     onLeft = {
                         pages.removeState("chat:$roomId")
                         route = "home"

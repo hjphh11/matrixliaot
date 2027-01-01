@@ -1,5 +1,8 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Switch
+import androidx.compose.ui.text.style.TextAlign
 import ink.qingwu.changting.data.RoomAccess
 import ink.qingwu.changting.data.Member
 import androidx.activity.compose.BackHandler
@@ -44,7 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
+fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locate: (String) -> Unit) {
     val repo = LocalRepo.current
     val session by repo.session.collectAsStateWithLifecycle()
     val rooms by repo.rooms.collectAsStateWithLifecycle()
@@ -63,7 +66,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
     var accessError by remember(roomId) { mutableStateOf<String?>(null) }
     val self = session?.userId.orEmpty()
     LaunchedEffect(roomId, isGroup, attempt) {
-        if (isGroup) {
+        if (room != null) {
             accessError = null
             rights = runCatching { repo.access(roomId) }.onFailure { accessError = "无法读取房间权限" }.getOrNull()
         }
@@ -116,46 +119,106 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
             running = false
         }
     }
-    BackHandler { onBack() }
+    var searchMembers by remember { mutableStateOf(false) }
+    var allMembers by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var searchHistory by remember { mutableStateOf(false) }
+    var encrypt by remember { mutableStateOf(false) }
+    var person by remember { mutableStateOf<Member?>(null) }
+    fun closeMembers() { searchMembers = false; allMembers = false; query = "" }
+    BackHandler { if (allMembers) closeMembers() else onBack() }
+    if (searchHistory) HistorySearch(roomId, { searchHistory = false }) { locate(it.eventId) }
+    if (encrypt) AlertDialog(onDismissRequest = { if (!changing) encrypt = false },
+        title = { Text("启用端到端加密？") },
+        text = { Text("开启后无法关闭，仅保护以后的消息。未验证的成员设备也可收到密钥。此版本不支持密钥备份，退出登录或换机可能无法再读取历史消息。") },
+        confirmButton = { TextButton(enabled = !changing, onClick = {
+            changing = true
+            scope.launch {
+                try { repo.enableEncryption(roomId) }
+                catch (e: Exception) { accessError = e.message ?: "开启失败" }
+                finally { encrypt = false; changing = false }
+            }
+        }) { Text("确认开启") } },
+        dismissButton = { TextButton({ encrypt = false }, enabled = !changing) { Text("取消") } })
+    person?.let { m ->
+        AlertDialog(onDismissRequest = { person = null }, title = { Text(m.displayName.ifBlank { m.userId }) },
+            text = { SelectionContainer { Text(m.userId + "\n" + rights?.role(m.userId).orEmpty()) } },
+            confirmButton = {
+                if (rights?.manage(self, m.userId) == true) TextButton({ person = null; target = m }) {
+                    Text(if ((rights?.level(m.userId) ?: 0) >= 50) "取消管理员" else "设为管理员")
+                }
+            }, dismissButton = { TextButton({ person = null }) { Text("关闭") } })
+    }
+    val visible = remember(members, query, rights, allMembers) {
+        val filtered = members.filter { it.displayName.contains(query.trim(), true) || it.userId.contains(query.trim(), true) }
+            .sortedByDescending { rights?.level(it.userId) ?: 0 }
+        if (allMembers) filtered else filtered.take(15)
+    }
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
-        WeTopBar(title = "聊天信息", onBack = onBack)
+        WeTopBar(title = (if (allMembers) "群成员" else "聊天信息") + "（${members.size.coerceAtLeast(room?.memberCount ?: 0)}）",
+            onBack = { if (allMembers) closeMembers() else onBack() }) {
+            SearchToggle(searchMembers) {
+                if (searchMembers) closeMembers() else { allMembers = true; searchMembers = true }
+            }
+        }
+        if (searchMembers) SearchField(query, "搜索成员昵称或 Matrix ID") { query = it }
         leaveError?.let { Banner(it, WeColors.ErrorBg, WeColors.ErrorText) }
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (room != null && session != null && rights?.allowed(self, "m.room.avatar") == true)
-                            EditableAvatar(requireNotNull(session), room)
-                        else WeAvatar(url = room?.avatarUrl, name = room?.name?.ifBlank { "聊天" } ?: "聊天", size = 52.dp, corner = 8.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = room?.name?.ifBlank { "聊天" } ?: "聊天",
-                                fontSize = 18.sp, fontWeight = FontWeight.Medium, color = WeColors.TextPrimary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${members.size.coerceAtLeast(room?.memberCount ?: 0)} 位成员" + (room?.alias?.let { " · $it" } ?: ""),
-                                fontSize = 12.sp, color = WeColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+        LazyColumn(Modifier.fillMaxSize(), state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
+            if (accessError != null) item {
+                TextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
+            }
+            if (loading && members.isEmpty()) item { Text("正在加载成员…", Modifier.padding(16.dp)) }
+            if (memberError != null) item { TextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
+            if (visible.isEmpty() && query.isNotBlank()) item { Text("未找到成员", Modifier.padding(16.dp)) }
+            items(visible.chunked(5)) { row ->
+                Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    row.forEach { m ->
+                        val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
+                        Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            WeAvatar(if (m.userId == self) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl, name, 46.dp)
+                            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                                color = WeColors.TextSecondary, textAlign = TextAlign.Center)
+                            rights?.role(m.userId)?.takeUnless { it == "成员" }?.let {
+                                Text(it, color = WeColors.Action, fontSize = 11.sp)
+                            }
                         }
-                        if (room != null && rights?.allowed(self, "m.room.name") == true) RenameButton(room.name, roomId)
                     }
-                    val topic = room?.topic
-                    if (!topic.isNullOrBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("群公告：$topic", fontSize = 13.sp, color = WeColors.TextSecondary, lineHeight = 19.sp)
+                    if (row.size < 5) Spacer(Modifier.weight((5 - row.size).toFloat()))
+                }
+            }
+            if (allMembers) return@LazyColumn
+            item {
+                TextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(Color.White)) {
+                    Text("查看全部成员与搜索  ›", color = WeColors.TextSecondary)
+                }
+                Spacer(Modifier.height(10.dp))
+                if (room != null && isGroup) {
+                    if (rights?.allowed(self, "m.room.name") == true)
+                        EditDetail("群聊名称", room.name) { repo.rename(it, roomId) }
+                    else DetailRow("群聊名称", room.name)
+                    if (session != null && rights?.allowed(self, "m.room.avatar") == true) EditableAvatar(requireNotNull(session), room)
+                    else Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("群头像", Modifier.weight(1f)); WeAvatar(room.avatarUrl, room.name, 44.dp)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    SelectionContainer {
-                        Text("房间 ID：$roomId", fontSize = 12.sp, color = WeColors.TextHint)
+                    if (rights?.allowed(self, "m.room.topic") == true)
+                        EditDetail("群公告", room.topic.orEmpty(), true) { repo.changeTopic(roomId, it) }
+                    else DetailRow("群公告", room.topic.orEmpty().ifBlank { "暂无公告" })
+                }
+                SelectionContainer { DetailRow("房间 ID", roomId) }
+                Spacer(Modifier.height(10.dp))
+                DetailRow("查找聊天记录", "") { searchHistory = true }
+                if (room != null) {
+                    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("置顶聊天", Modifier.weight(1f))
+                        Switch(room.pinned, { repo.setPinned(roomId, it) })
                     }
-                    if (room?.encrypted == true) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("已开启端到端加密（当前版本暂不支持解密）", fontSize = 12.sp, color = WeColors.WarnText)
-                    }
+                    if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
+                    else if (rights?.allowed(self, "m.room.encryption") == true)
+                        DetailRow("端到端加密", "开启") { encrypt = true }
+                    else DetailRow("端到端加密", "未开启")
                 }
             }
             item {
@@ -177,43 +240,6 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                             if (running) status = "已暂停，已保存的消息会保留"
                             running = !running
                         }) { Text(if (running) "暂停" else if (status == null) "加载全部" else "继续") }
-                    }
-                }
-            }
-            if (accessError != null) item {
-                TextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
-            }
-            item { SectionHeader(if (members.isEmpty()) "成员" else "成员（${members.size}）") }
-            items(members, key = { it.userId }) { m ->
-                Column(Modifier.fillMaxWidth().background(Color.White)) {
-                    val displayName = m.displayName.ifBlank { mxidLocalpart(m.userId) }
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WeAvatar(url = if (m.userId == session?.userId) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl, name = displayName, size = 40.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(displayName, fontSize = 15.sp, color = WeColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(m.userId, fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        rights?.let { access ->
-                            if (access.manage(self, m.userId)) {
-                                TextButton({ target = m }) { Text(access.role(m.userId) + " · 管理") }
-                            } else Text(access.role(m.userId), fontSize = 12.sp,
-                                color = if (access.role(m.userId) == "成员") WeColors.TextHint else WeColors.Action)
-                        }
-                    }
-                    WeDivider(68.dp)
-                }
-            }
-            if (members.isEmpty() || memberError != null) {
-                item {
-                    Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(memberError ?: if (loading) "正在加载成员…" else "暂无成员", fontSize = 14.sp, color = WeColors.TextSecondary)
-                        if (memberError != null) {
-                            TextButton(onClick = { attempt++ }) { Text("重新加载") }
-                        }
                     }
                 }
             }

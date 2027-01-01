@@ -88,11 +88,24 @@ fun MeTab() {
         PageTransition(page, { if (it == SettingsPage.MAIN) 0 else 1 }) { visible ->
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 when (visible) {
+                    SettingsPage.PROFILE -> {
+                        Spacer(Modifier.height(12.dp))
+                        EditableAvatar(s)
+                        WeDivider(16.dp)
+                        EditDetail("名字", s.displayName.orEmpty()) { repo.rename(it, null) }
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            DetailRow("长亭号", s.userId)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        DetailRow("服务器", s.profile.serverName)
+                        DetailRow("设备 ID", s.deviceId)
+                    }
                     SettingsPage.MAIN -> {
                         Spacer(Modifier.height(12.dp))
 
-                        Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            EditableAvatar(s)
+                        Row(Modifier.fillMaxWidth().background(Color.White).clickable { page = SettingsPage.PROFILE }
+                            .padding(horizontal = 18.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                            WeAvatar(s.avatarUrl, s.displayName ?: s.userId, 64.dp, corner = 9.dp)
                             Spacer(Modifier.width(16.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -104,7 +117,7 @@ fun MeTab() {
                                 Spacer(Modifier.height(2.dp))
                                 Text("设备：${s.deviceId.ifBlank { "未知" }}", fontSize = 12.sp, color = WeColors.TextHint)
                             }
-                            RenameButton(s.displayName.orEmpty())
+                            Text("›", color = WeColors.TextHint, fontSize = 26.sp)
                         }
                         Spacer(Modifier.height(8.dp))
                         Column(Modifier.fillMaxWidth().background(Color.White)) {
@@ -346,7 +359,7 @@ fun MeTab() {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("退出登录", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
-            text = { Text("退出后会清除本机聊天记录、头像和图片缓存。服务器上的消息不受影响。", fontSize = 14.sp, color = WeColors.TextSecondary) },
+            text = { Text("退出会清除本机记录、缓存和加密密钥。服务器记录会保留，但重新登录后可能无法解密旧消息。", fontSize = 14.sp, color = WeColors.TextSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmLogout = false
@@ -384,5 +397,5 @@ private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.T
     }
 }
 private enum class SettingsPage(val title: String) {
-    MAIN("设置"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
+    MAIN("设置"), PROFILE("个人资料"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
 }

@@ -126,7 +126,12 @@ private fun buildChatItems(msgs: List<Message>, selfId: String): List<ChatItem> 
 }
 
 @Composable
-fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
+fun ChatScreen(roomId: String, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
+    WithRecordingOverlay { ChatContent(roomId, locateEvent, located, onBack, onOpenInfo) }
+}
+
+@Composable
+private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
     val repo = LocalRepo.current
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val messagesMap by repo.messages.collectAsStateWithLifecycle()
@@ -246,6 +251,12 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         search = false
         jump = it.eventId to it.eventId
     }
+    LaunchedEffect(locateEvent, roomId in messagesMap) {
+        if (locateEvent != null && roomId in messagesMap) { jump = locateEvent to locateEvent; located() }
+    }
+    val pins by repo.pinnedEvents.collectAsStateWithLifecycle()
+    val pinned = pins[roomId].orEmpty()
+    LaunchedEffect(roomId, isGroup) { if (isGroup) runCatching { repo.refreshPins(roomId) } }
     val currentItems by rememberUpdatedState(items)
     LaunchedEffect(jump) {
         highlight = null
@@ -300,10 +311,11 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         } else {
             if (room.encrypted) {
                 Banner(
-                    "此聊天已开启端到端加密，当前版本无法解密消息。",
+                    "端到端加密 · 尚未验证设备身份",
                     WeColors.WarnBg, WeColors.WarnText
                 )
             }
+            if (isGroup && pinned.isNotEmpty()) PinStrip(roomId, pinned, byId, revision) { jump = it to it }
             if (jump != null && highlight == null) {
                 TextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
             }
@@ -354,12 +366,20 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                                 avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
                                 reactions = reactions[m.eventId],
                                 quote = quoteFor(roomId, m.relatesTo, byId[m.relatesTo], m.fallback, revision, m.eventId),
+                                pinLabel = if (!isGroup) null else if (m.eventId in pinned) "取消置顶" else "置顶",
                                 selecting = selecting,
                                 selected = m.eventId in selection,
                                 highlighted = highlight == m.eventId,
                                 jump = { jump = m.relatesTo to m.eventId },
                                 onAction = { action ->
-                                    if (action == "多选" && m.canForward()) {
+                                    if (action == "置顶" || action == "取消置顶") {
+                                        historyScope.launch {
+                                            try { repo.pinEvent(roomId, m.eventId, action == "置顶") }
+                                            catch (e: Exception) {
+                                                Toast.makeText(context, "操作失败，请检查群权限及网络", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    } else if (action == "多选" && m.canForward()) {
                                         focus.clearFocus()
                                         panel = 0
                                         selection = if (m.eventId in selection) selection - m.eventId else selection + m.eventId
@@ -440,6 +460,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                 InputBar(
                     inputFocus = inputFocus,
                     voice = voice,
+                    transcript = { draft += it; voice = false },
                     onVoice = { bytes, duration -> repo.sendVoice(roomId, bytes, duration, reply); reply = null },
                     toggleVoice = {
                         voice = !voice
@@ -528,6 +549,7 @@ private fun MessageRow(
     avatarUrl: String?,
     reactions: List<Pair<String, Int>>?,
     quote: Quote?,
+    pinLabel: String?,
     selecting: Boolean,
     selected: Boolean,
     highlighted: Boolean,
@@ -579,7 +601,7 @@ private fun MessageRow(
                     }
                     Spacer(Modifier.width(6.dp))
                 }
-                MessageBubble(m, mine, quote, selecting, jump, onAction, onImageClick)
+                MessageBubble(m, mine, quote, pinLabel, selecting, jump, onAction, onImageClick)
             }
             if (m.edited) Text("已编辑", color = WeColors.TextHint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
             if (!reactions.isNullOrEmpty()) {
@@ -642,6 +664,7 @@ private fun InputBar(
     inputFocus: FocusRequester,
     voice: Boolean,
     toggleVoice: () -> Unit,
+    transcript: (String) -> Unit,
     onVoice: (ByteArray, Long) -> Unit,
     draft: String,
     onDraft: (String) -> Unit,
@@ -660,7 +683,7 @@ private fun InputBar(
                 Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
-            if (voice) VoiceButton(Modifier.weight(1f), onVoice)
+            if (voice) VoiceButton(Modifier.weight(1f), transcript, onVoice)
             else BasicTextField(
                 value = draft,
                 onValueChange = onDraft,

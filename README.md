@@ -2,10 +2,10 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.9.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.10.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
-- [下载长亭 1.9.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.9.0/changting-1.9.0-debug.apk) · [雨云 1.9.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.9.0-debug.apk)（调试签名）
+- [下载长亭 1.10.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.10.0/changting-1.10.0-debug.apk) · [雨云 1.10.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.10.0-debug.apk)（调试签名）
 
 ## 应用内更新
 
@@ -139,7 +139,7 @@ matrixliaot/
 
 ## 已知限制（摘要）
 
-- **E2EE 暂不支持**：识别 `m.room.encryption` / `m.room.encrypted` 并提示「加密消息」，但无法解密；加密房间能进不能读明文。
+- **1.10.0 测试版端到端加密**使用 Matrix Rust SDK 处理设备密钥和加密消息，支持加密附件。开启房间加密后无法撤销，旧消息不会自动加密。当前允许未验证设备，尚无手动设备验证、跨设备签名、密钥备份与恢复界面。换机或退出后可能无法解密历史消息。本机消息数据库仍保存解密后的内容，房间名称、头像、公告和置顶事件 ID 对服务器可见。
 - **后台接收（1.4.0：没有常驻通知，也不是厂商推送）**：已去掉前台服务与常驻通知。后台在线靠**进程内长轮询 + AlarmManager 每分钟心跳**：进程活着时秒级收到（实测后台注入消息约 0.26 秒弹通知）；进程被系统回收 / 强杀 / 设备重启后，心跳在约 1 分钟内拉起进程恢复实时接收（实测杀进程后 21–31 秒恢复并送达；重启不打开 App 仅靠 `BootReceiver` 恢复，注入消息约 0.24 秒到达）。**必须知道的前提**：① Android 会冻结 / 回收缓存进程——加入「后台运行白名单」（App 首次进入会引导）后系统不会冻结后台进程，不加入时消息可能延迟到下一次心跳（最多约 1 分钟）或系统清理后更久；② 部分国产 ROM 还需用户放行自启动 / 后台运行；③ 系统设置「强行停止」后任何方案（含 FCM）都无法唤醒，重新打开一次即恢复；④ **未接厂商推送（小米 / 华为 / 荣耀 / OPPO / vivo）与 FCM**——它们才是「被强杀也秒达、系统代收」的微信级通道，需要各平台开发者账号、签名绑定与服务端网关对接，当前环境没有账号，未接。心跳使用 `USE_EXACT_ALARM`（Android 13+ 安装即授予）/ `SCHEDULE_EXACT_ALARM`（Android 12 及以下）；若系统不允许精确闹钟则退化为 `setAndAllowWhileIdle`，低电耗模式下可能被系统合并延后。
 - **离线推送增强（UnifiedPush）为可选能力**：设备恰巧装了 ntfy 等分发器时自动启用（「服务器 → Matrix 推送网关 → 推送服务器 → 分发器 → 拉起长亭进程」，进程被回收也能秒收，由分发器持有一条静默常驻通知）；未装分发器不影响默认后台接收，也不会再显示「未安装分发器」之类的失败提示。
 - **部署侧要求**：Matrix 服务器需允许/能访问支持 Matrix 网关的推送服务器（如 ntfy `https://ntfy.sh` 或自建 ntfy，`GET .../_matrix/push/v1/notify` 返回 `{"unifiedpush":{"gateway":"matrix"}}`）；建议服务端开启内容（`include_content`）以获得最快的推送直出通知，否则由随后的同步补发。分发器（ntfy App）自身会有一条低优先级常驻通知，且需允许其后台运行；未证实与长亭真实服务器的联调（本地 mock 已验证全链路）。

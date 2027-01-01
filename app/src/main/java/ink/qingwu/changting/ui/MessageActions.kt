@@ -75,14 +75,15 @@ internal fun ReplyBar(quote: Quote, close: () -> Unit) {
 }
 
 @Composable
-internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: Boolean, jump: () -> Unit, action: (String) -> Unit, image: (String) -> Unit) {
+internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: String?, selecting: Boolean, jump: () -> Unit, action: (String) -> Unit, image: (String) -> Unit) {
     var menu by remember(m.eventId) { mutableStateOf(false) }
     val photo = m.kind == "image"
     val caption = photo && m.filename != null && m.body != m.filename
     val hold = { if (!selecting) menu = true }
     val framed = !photo || caption
     var detail by remember { mutableStateOf(false) }
-    val play = if (m.kind == "audio") rememberVoicePlayer() else null
+    var playing by remember { mutableStateOf(false) }
+    val play = if (m.kind == "audio") rememberVoicePlayer { playing = it } else null
     if (detail) BundleDialog(m, image) { detail = false }
     Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Column(Modifier.clip(RoundedCornerShape(6.dp))
@@ -100,14 +101,14 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
             .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (photo) ImageBubble(m)
-            if (m.bundle != null) {
+            if (m.kind == "audio") AudioBubble(m, mine, playing)
+            else if (m.bundle != null) {
                 Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
                 Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text("查看合并消息 ›", color = WeColors.TextSecondary, fontSize = 12.sp)
             } else if (!photo || caption) {
                 val text = when (m.kind) {
-                    "encrypted" -> "加密消息（当前版本暂不支持解密）"
-                    "audio" -> "▶  " + m.body
+                    "encrypted" -> "🔒 暂无此消息的解密密钥"
                     "file", "video" -> fileCardText(m)
                     "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
                     else -> m.body.ifBlank { "[空消息]" }
@@ -135,6 +136,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
                 if (sent || m.status == "failed") add("删除" to Icons.Outlined.Delete)
                 if (m.canForward()) add("多选" to Icons.Outlined.Checklist)
                 if (sent && m.kind != "encrypted") add("引用" to Icons.Outlined.FormatQuote)
+                if (sent && pinLabel != null) add(pinLabel to Icons.Outlined.PushPin)
                 if (mine && sent) add("撤回" to Icons.AutoMirrored.Outlined.Undo)
             }
             val columns = if (options.size == 5 && options.last().first == "引用") 4 else minOf(5, options.size)
@@ -150,7 +152,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
                             }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.height(4.dp))
-                                Text(label, color = Color.White, fontSize = 13.sp)
+                                Text(label, color = Color.White, fontSize = if (label.length > 2) 11.sp else 13.sp)
                             }
                         }
                         if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
@@ -178,7 +180,7 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boo
     var error by remember { mutableStateOf<String?>(null) }
     val choices = remember(rooms, contacts, people, query) {
         val list = if (people) contacts.map { Recipient(it.displayName.ifBlank { it.userId }, it.userId, it.avatarUrl, true) }
-        else rooms.filter { it.membership == "join" && !it.isSpace && !it.encrypted && !it.isDirect }
+        else rooms.filter { it.membership == "join" && !it.isSpace && !it.isDirect }
             .map { Recipient(it.name.ifBlank { it.roomId }, it.roomId, it.avatarUrl, false) }
         list.filter { it.name.contains(query.trim(), true) || it.id.contains(query.trim(), true) }
     }

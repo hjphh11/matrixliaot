@@ -617,7 +617,12 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and not key:
                 return self._json(200, events)
             kind = key.strip("/")
-            if method == "PUT" and kind in ("m.room.name", "m.room.avatar", "m.room.power_levels"):
+            if method == "GET":
+                for event in events:
+                    if event["type"] == kind:
+                        return self._json(200, event["content"])
+                return self._err(404, "M_NOT_FOUND", "No state")
+            if method == "PUT" and kind in ("m.room.name", "m.room.avatar", "m.room.power_levels", "m.room.pinned_events", "m.room.encryption"):
                 body = self._json_body()
                 eid = f"$state_{time.time_ns()}"
                 with LOCK:
