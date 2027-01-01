@@ -109,7 +109,8 @@ data class Message(
     val redacted: Boolean = false,
     val status: String = "sent", // sent / sending / uploading / failed
     val txnId: String? = null,
-    val fallback: Quote? = null
+    val fallback: Quote? = null,
+    val bundle: String? = null
 )
 
 fun Message.canForward() = status == "sent" && !redacted && when (kind) {

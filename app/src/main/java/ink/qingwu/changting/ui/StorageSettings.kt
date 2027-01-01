@@ -81,7 +81,9 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
     }
     SectionHeader("聊天记录")
     Column(Modifier.fillMaxWidth().background(Color.White)) {
-        StorageRow("聊天数据库", usage.historyBytes, WeColors.Action)
+        var managing by remember { mutableStateOf(false) }
+        if (managing) HistoryManager({ managing = false }, onChanged)
+        StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
         Text("已在本机保存 ${usage.messageCount} 条消息。数据库还包含会话和成员信息。",
             Modifier.padding(start = 36.dp, end = 16.dp, bottom = 16.dp),
             fontSize = 13.sp, color = WeColors.TextSecondary)

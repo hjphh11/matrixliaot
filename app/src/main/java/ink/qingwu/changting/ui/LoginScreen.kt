@@ -66,7 +66,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     val progress by repo.loginProgress.collectAsStateWithLifecycle()
 
-    var server by rememberSaveable { mutableStateOf("martix") }
+    var server by rememberSaveable { mutableStateOf("") }
     var user by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }

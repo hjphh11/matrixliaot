@@ -70,7 +70,7 @@ fun MeTab() {
     val batteryIgnored by repo.batteryOptimizationIgnored.collectAsStateWithLifecycle()
     val s = session ?: return
     var confirmLogout by remember { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         repo.refreshNotificationPermission()
@@ -81,7 +81,7 @@ fun MeTab() {
     LaunchedEffect(page) {
         if (page == SettingsPage.MAIN || page == SettingsPage.STORAGE) usage = repo.storageUsage()
     }
-    val back: () -> Unit = { page = SettingsPage.MAIN }
+    val back: () -> Unit = { expanded = false; page = SettingsPage.MAIN }
     BackHandler(enabled = page != SettingsPage.MAIN, onBack = back)
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
         WeTopBar(page.title, onBack = if (page == SettingsPage.MAIN) null else back)
@@ -104,6 +104,7 @@ fun MeTab() {
                                 Spacer(Modifier.height(2.dp))
                                 Text("设备：${s.deviceId.ifBlank { "未知" }}", fontSize = 12.sp, color = WeColors.TextHint)
                             }
+                            RenameButton(s.displayName.orEmpty())
                         }
                         Spacer(Modifier.height(8.dp))
                         Column(Modifier.fillMaxWidth().background(Color.White)) {

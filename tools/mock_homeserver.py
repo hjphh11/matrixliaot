@@ -606,6 +606,30 @@ class Handler(BaseHTTPRequestHandler):
                 page["end"] = f"p{offset + len(chunk)}"
             return self._json(200, page)
 
+        if path.startswith("/_matrix/client/v3/rooms/") and "/state" in path:
+            if not self._authed():
+                return
+            room_id, _, key = path.split("/rooms/")[1].partition("/state")
+            room = INITIAL["rooms"]["join"].get(room_id)
+            if not room:
+                return self._err(404, "M_NOT_FOUND", "Unknown room")
+            events = room["state"]["events"]
+            if method == "GET" and not key:
+                return self._json(200, events)
+            kind = key.strip("/")
+            if method == "PUT" and kind in ("m.room.name", "m.room.avatar", "m.room.power_levels"):
+                body = self._json_body()
+                eid = f"$state_{time.time_ns()}"
+                with LOCK:
+                    events[:] = [event for event in events if event["type"] != kind]
+                    events.append(ev(eid, kind, SELF, body, int(time.time() * 1000), state_key=""))
+                return self._json(200, {"event_id": eid})
+        if path == f"/_matrix/client/v3/profile/{SELF}/displayname" and method == "PUT":
+            if not self._authed():
+                return
+            PROFILE["displayname"] = self._json_body()["displayname"]
+            return self._json(200, {})
+
         # ---------- 成员 / 资料
         if path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/joined_members") and method == "GET":
             if not self._authed():

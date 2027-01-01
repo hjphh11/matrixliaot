@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import ink.qingwu.changting.data.RoomAccess
+import ink.qingwu.changting.data.Member
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,6 +57,35 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
     val isGroup = room?.isDirect == false
 
     var attempt by remember { mutableIntStateOf(0) }
+    var rights by remember(roomId) { mutableStateOf<RoomAccess?>(null) }
+    var target by remember(roomId) { mutableStateOf<Member?>(null) }
+    var changing by remember { mutableStateOf(false) }
+    var accessError by remember(roomId) { mutableStateOf<String?>(null) }
+    val self = session?.userId.orEmpty()
+    LaunchedEffect(roomId, isGroup, attempt) {
+        if (isGroup) {
+            accessError = null
+            rights = runCatching { repo.access(roomId) }.onFailure { accessError = "无法读取房间权限" }.getOrNull()
+        }
+    }
+    target?.let { person ->
+        val enable = (rights?.level(person.userId) ?: 0) < 50
+        val action = if (enable) "设为管理员" else "取消管理员"
+        AlertDialog(onDismissRequest = { if (!changing) target = null }, title = { Text(action) },
+            text = { Text("${person.displayName}（${person.userId}）\n" +
+                if (enable) "将授予 50 级权限，具体操作由房间规则决定。" else "将恢复房间默认权限。") },
+            confirmButton = { TextButton(enabled = !changing, onClick = {
+                changing = true
+                scope.launch {
+                    try {
+                        repo.setAdmin(roomId, person.userId, enable)
+                        attempt++
+                    } catch (e: Exception) { accessError = e.message ?: "权限修改失败" }
+                    finally { target = null; changing = false }
+                }
+            }) { Text("确认") } },
+            dismissButton = { TextButton({ target = null }, enabled = !changing) { Text("取消") } })
+    }
     var loading by remember { mutableStateOf(true) }
     var memberError by remember { mutableStateOf<String?>(null) }
     var leaveError by remember { mutableStateOf<String?>(null) }
@@ -94,7 +125,9 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
             item {
                 Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        WeAvatar(url = room?.avatarUrl, name = room?.name?.ifBlank { "聊天" } ?: "聊天", size = 52.dp, corner = 8.dp)
+                        if (room != null && session != null && rights?.allowed(self, "m.room.avatar") == true)
+                            EditableAvatar(requireNotNull(session), room)
+                        else WeAvatar(url = room?.avatarUrl, name = room?.name?.ifBlank { "聊天" } ?: "聊天", size = 52.dp, corner = 8.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -108,6 +141,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                                 fontSize = 12.sp, color = WeColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (room != null && rights?.allowed(self, "m.room.name") == true) RenameButton(room.name, roomId)
                     }
                     val topic = room?.topic
                     if (!topic.isNullOrBlank()) {
@@ -146,6 +180,9 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                     }
                 }
             }
+            if (accessError != null) item {
+                TextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
+            }
             item { SectionHeader(if (members.isEmpty()) "成员" else "成员（${members.size}）") }
             items(members, key = { it.userId }) { m ->
                 Column(Modifier.fillMaxWidth().background(Color.White)) {
@@ -159,6 +196,12 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(displayName, fontSize = 15.sp, color = WeColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(m.userId, fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        rights?.let { access ->
+                            if (access.manage(self, m.userId)) {
+                                TextButton({ target = m }) { Text(access.role(m.userId) + " · 管理") }
+                            } else Text(access.role(m.userId), fontSize = 12.sp,
+                                color = if (access.role(m.userId) == "成员") WeColors.TextHint else WeColors.Action)
                         }
                     }
                     WeDivider(68.dp)

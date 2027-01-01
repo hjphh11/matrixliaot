@@ -137,6 +137,7 @@ fun WeTopBar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    wideActions: Boolean = false,
     right: @Composable RowScope.() -> Unit = {}
 ) {
     Column(
@@ -163,7 +164,7 @@ fun WeTopBar(
                 }
             }
             Column(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = if (wideActions) 100.dp else 56.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(

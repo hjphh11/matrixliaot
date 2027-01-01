@@ -1,5 +1,8 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.draw.clip
 import android.content.Intent
 import androidx.core.net.toUri
 import android.provider.Settings
@@ -100,13 +103,30 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         else -> "检查更新"
     }
     Spacer(Modifier.height(12.dp))
-    Column(Modifier.fillMaxWidth().background(Color.White).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(Color.White, RoundedCornerShape(18.dp))
+        .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val accent = if (state.error == null) WeColors.Action else WeColors.ErrorText
+        Box(Modifier.size(64.dp).background(accent.copy(alpha = .09f), RoundedCornerShape(20.dp)),
+            contentAlignment = Alignment.Center) {
+            if (state.busy && release == null) CircularProgressIndicator(Modifier.size(30.dp), color = accent, strokeWidth = 3.dp)
+            else Icon(when {
+                state.error != null -> Icons.Outlined.ErrorOutline
+                state.ready != null -> Icons.Outlined.InstallMobile
+                newer -> Icons.Outlined.SystemUpdate
+                else -> Icons.Outlined.CheckCircle
+            }, null, Modifier.size(34.dp), tint = accent)
+        }
+        Spacer(Modifier.height(14.dp))
         Text(title, fontSize = 19.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
         Text("长亭 Android  ${BuildConfig.VERSION_NAME}", color = WeColors.TextSecondary, fontSize = 14.sp)
         if (newer && release != null) {
             Spacer(Modifier.height(16.dp))
-            Text(release.notes, Modifier.fillMaxWidth(), fontSize = 14.sp, lineHeight = 22.sp)
+            Column(Modifier.fillMaxWidth().background(WeColors.ChatBg, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("更新内容", color = WeColors.TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(5.dp))
+                Text(release.notes, fontSize = 14.sp, lineHeight = 22.sp)
+            }
             Spacer(Modifier.height(12.dp))
             if (state.busy) {
                 val fraction = state.received.toFloat() / release.size
@@ -116,7 +136,7 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         }
         (state.error ?: message)?.let { Text(it, Modifier.padding(top = 12.dp), color = WeColors.ErrorText, fontSize = 14.sp) }
         Spacer(Modifier.height(16.dp))
-        Button(enabled = !verifying, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Button(enabled = !verifying, colors = ButtonDefaults.buttonColors(containerColor = WeColors.Action), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             onClick = {
                 message = null
                 when {
@@ -142,18 +162,21 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         }
     }
     Text("下载源", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 8.dp), color = WeColors.TextSecondary, fontSize = 14.sp)
-    Column(Modifier.fillMaxWidth().background(Color.White).selectableGroup()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).selectableGroup()) {
         UpdateSource.entries.forEach { source ->
             val selected = state.source == source
             Row(Modifier.fillMaxWidth().selectable(selected, enabled = !state.busy && !verifying, role = Role.RadioButton) {
                 updates.check(source)
             }.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (source == UpdateSource.GITHUB) Icons.Outlined.Code else Icons.Outlined.CloudDownload,
+                    null, tint = if (selected) WeColors.Action else WeColors.TextSecondary)
+                Spacer(Modifier.width(12.dp))
                 Text(source.title, Modifier.weight(1f), fontSize = 16.sp)
                 RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
             }
             if (source == UpdateSource.GITHUB) WeDivider(16.dp)
         }
     }
-    Text("切换来源会重新检查版本。下载完成后由系统确认安装，首次安装需允许长亭安装应用。",
+    Text("打开应用时自动检查更新。切换下载源可重新检查，安装前会校验文件和签名。",
         Modifier.padding(16.dp), color = WeColors.TextSecondary, fontSize = 13.sp, lineHeight = 20.sp)
 }

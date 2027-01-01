@@ -1,5 +1,7 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.runtime.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -23,12 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +41,16 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    fun toggleSearch() { query = ""; searching = !searching }
+    BackHandler(searching) { toggleSearch() }
     val repo = LocalRepo.current
     val allRooms by repo.rooms.collectAsStateWithLifecycle()
-    val rooms = remember(allRooms) { allRooms.filterNot { it.hidden } }
+    val rooms = remember(allRooms, query) { allRooms.filter {
+        !it.hidden && (query.isBlank() || it.name.contains(query.trim(), true) ||
+            it.roomId.contains(query.trim(), true) || it.alias?.contains(query.trim(), true) == true)
+    } }
     var deleting by remember { mutableStateOf<RoomSummary?>(null) }
     deleting?.let { room ->
         AlertDialog(
@@ -68,7 +71,11 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
-        WeTopBar(title = if (unread > 0) "长亭（$unread）" else "长亭") { RoomActionsMenu(onAction) }
+        WeTopBar(wideActions = true, title = if (unread > 0) "长亭（$unread）" else "长亭") {
+            SearchToggle(searching, ::toggleSearch)
+            RoomActionsMenu(onAction)
+        }
+        if (searching) SearchField(query, "搜索群聊、会话或房间 ID") { query = it }
 
         // 下拉刷新：取消挂着的长轮询，立即向服务器拉一轮增量同步
         PullToRefreshBox(
@@ -96,7 +103,9 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                     }
                 }
 
-                if (rooms.isEmpty()) {
+                if (rooms.isEmpty() && query.isNotBlank()) {
+                    EmptyState("未找到会话", "请更换搜索关键词", Modifier.fillMaxSize())
+                } else if (rooms.isEmpty()) {
                     Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.Center,

@@ -145,7 +145,12 @@ private fun CreateRoomScreen(back: () -> Unit, open: (String) -> Unit) {
                 busy = true
                 error = null
                 scope.launch {
-                    repo.createGroup(name, selected).onSuccess(open).onFailure {
+                    repo.createGroup(name, selected).onSuccess {
+                        name = ""
+                        query = ""
+                        selected = emptyList()
+                        open(it)
+                    }.onFailure {
                         error = it.message ?: "创建失败，请稍后重试"
                         busy = false
                     }

@@ -2,10 +2,10 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.8.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.9.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
-- [下载长亭 1.8.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.8.0/changting-1.8.0-debug.apk) · [雨云 1.8.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.8.0-debug.apk)（调试签名）
+- [下载长亭 1.9.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.9.0/changting-1.9.0-debug.apk) · [雨云 1.9.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.9.0-debug.apk)（调试签名）
 
 ## 应用内更新
 

@@ -142,7 +142,7 @@ class ChatRepository(context: Context) {
                 val (dn, av) = mApi.getProfile(s.userId)
                 if (dn != null || av != null) {
                     val cur = session.value ?: return@launch
-                    if (api !== mApi || cur.userId != s.userId || cur.avatarUrl != s.avatarUrl) return@launch
+                    if (api !== mApi || cur.userId != s.userId || cur.avatarUrl != s.avatarUrl || cur.displayName != s.displayName) return@launch
                     val updated = cur.copy(displayName = dn ?: cur.displayName, avatarUrl = av ?: cur.avatarUrl)
                     mApi.session = updated
                     saveSession(updated)
@@ -984,6 +984,7 @@ class ChatRepository(context: Context) {
             ts = ts, kind = kind, body = body, mediaUrl = mediaUrl, mime = info?.str("mimetype"),
             width = info?.int("w") ?: 0, height = info?.int("h") ?: 0, size = info?.long("size") ?: 0L,
             filename = filename, relatesTo = relates?.obj("m.in_reply_to")?.str("event_id"),
+            bundle = if (kind == "text") content.arr("ink.qingwu.forward")?.toString() else null,
             status = "sent", txnId = ev.obj("unsigned")?.str("transaction_id")
         )
         db.upsertMessage(message)
@@ -1258,6 +1259,7 @@ class ChatRepository(context: Context) {
             val media = m.kind in setOf("image", "file", "audio", "video", "sticker")
             put("msgtype", if (!media) "m.text" else if (m.kind == "sticker") "m.image" else "m.${m.kind}")
             put("body", m.body)
+            m.bundle?.let { put("ink.qingwu.forward", Json.parseToJsonElement(it)) }
             if (media) {
                 put("url", requireNotNull(m.mediaUrl))
                 m.filename?.let { put("filename", it) }
@@ -1269,6 +1271,62 @@ class ChatRepository(context: Context) {
                 }
             }
         }
+        deliver(client, room, content)
+    }
+
+    suspend fun forwardTogether(room: String, batch: List<Message>) = withContext(Dispatchers.IO) {
+        val client = api ?: error("请重新登录")
+        val text = batch.joinToString("\n", prefix = "聊天记录（${batch.size} 条）\n") { "${it.senderName}：${it.body}" }
+        val content = buildJsonObject {
+            put("msgtype", "m.text")
+            put("body", text)
+            putJsonArray("ink.qingwu.forward") {
+                batch.forEach { msg ->
+                    check(msg.canForward() && db.getMessage(msg.eventId) == msg) { "原消息已变化，请重新选择" }
+                    add(buildJsonObject {
+                        put("sender", msg.senderName)
+                        put("ts", msg.ts)
+                        put("body", msg.body)
+                        put("kind", msg.kind)
+                        msg.mediaUrl?.let { put("url", it) }
+                    })
+                }
+            }
+        }
+        check(content.toString().toByteArray().size < 60000) { "合并内容过长，请分批转发" }
+        deliver(client, room, content)
+    }
+
+    suspend fun voiceBytes(url: String): ByteArray {
+        require(url.startsWith("mxc://"))
+        return api?.downloadMedia(url) ?: error("无法下载语音")
+    }
+
+    fun sendVoice(room: String, bytes: ByteArray, duration: Long, reply: String?) {
+        val client = api ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                check(db.getRoom(room)?.encrypted == false) { "暂不支持加密聊天" }
+                val url = client.uploadMedia(bytes, "voice.m4a", "audio/mp4")
+                deliver(client, room, buildJsonObject {
+                    put("msgtype", "m.audio")
+                    put("body", "语音 ${(duration + 999) / 1000}″")
+                    put("filename", "voice.m4a")
+                    put("url", url)
+                    putJsonObject("info") {
+                        put("duration", duration)
+                        put("size", bytes.size)
+                        put("mimetype", "audio/mp4")
+                    }
+                }.withReply(reply))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { actionMessage.value = "语音发送失败：${e.message}" }
+        }
+    }
+
+    private suspend fun deliver(client: MatrixApi, room: String, content: JsonObject) {
+        val target = db.getRoom(room)
+        check(api === client && target?.membership == "join" && !target.encrypted) { "当前无法发送" }
         val me = session.value?.userId ?: error("请重新登录")
         val eventId = client.sendMessage(room, newTxnId(), content)
         // Keep the destination visible even when sync is delayed.
@@ -1716,12 +1774,66 @@ class ChatRepository(context: Context) {
         if (pending != null) db.removeMeta(prefix + id)
     }
 
-    suspend fun updateAvatar(jpeg: ByteArray) = withContext(Dispatchers.IO) {
+    suspend fun searchHistory(room: String, query: String) = withContext(Dispatchers.IO) {
+        db.searchHistory(room, query)
+    }
+
+    suspend fun historyCounts() = withContext(Dispatchers.IO) { db.historyCounts() }
+
+    suspend fun clearHistories(ids: Set<String>) = withContext(Dispatchers.IO) {
+        historyLock.withLock {
+            db.transaction { ids.forEach { db.clearRoomHistory(it, keepPinned = true) } }
+            messageRevision.update { it + 1 }
+            refreshFromDb()
+        }
+    }
+
+    suspend fun access(room: String) = (api ?: error("请重新登录")).access(room)
+
+    suspend fun setAdmin(room: String, user: String, enable: Boolean) {
+        val client = api ?: error("请重新登录")
+        val current = client.access(room)
+        check(current.manage(session.value?.userId.orEmpty(), user) && (current.level(user) < 50) == enable) {
+            "权限已变化，请刷新后重试"
+        }
+        val power = current.power ?: buildJsonObject {
+            putJsonObject("users") { if (!current.permanent) current.owners.forEach { put(it, 100) } }
+        }
+        val users = power.obj("users").orEmpty().toMutableMap()
+        if (enable) users[user] = JsonPrimitive(50) else users.remove(user)
+        client.putState(room, "m.room.power_levels", JsonObject(power + ("users" to JsonObject(users))))
+    }
+
+    suspend fun rename(name: String, room: String?) = withContext(Dispatchers.IO) {
+        val client = api ?: error("请重新登录")
+        if (room == null) {
+            val user = session.value?.userId ?: error("请重新登录")
+            client.changeName(user, name)
+            if (api !== client) return@withContext
+            val updated = session.value?.copy(displayName = name) ?: return@withContext
+            client.session = updated
+            saveSession(updated)
+        } else {
+            client.putState(room, "m.room.name", buildJsonObject { put("name", name) })
+            if (api === client) { db.updateExplicitName(room, name); refreshFromDb() }
+        }
+    }
+
+    suspend fun updateAvatar(jpeg: ByteArray, room: String? = null) = withContext(Dispatchers.IO) {
         val client = api ?: throw MatrixException.local("请重新登录")
         val user = session.value?.userId ?: throw MatrixException.local("请重新登录")
         val cache = media
         val uri = client.uploadMedia(jpeg, "avatar.jpg", "image/jpeg")
         if (api !== client) return@withContext
+        if (room != null) {
+            client.putState(room, "m.room.avatar", buildJsonObject { put("url", uri) })
+            if (api === client) {
+                cache?.saveUpload(uri, jpeg, MediaKind.AVATAR)
+                db.setAvatar(room, uri)
+                refreshFromDb()
+            }
+            return@withContext
+        }
         client.setAvatar(user, uri)
         val current = session.value ?: return@withContext
         if (api !== client || current.userId != user) return@withContext

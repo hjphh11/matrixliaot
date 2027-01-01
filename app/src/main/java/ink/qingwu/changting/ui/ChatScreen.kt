@@ -1,5 +1,17 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,16 +70,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -223,17 +226,32 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         }
     }
     val context = LocalContext.current
+    val feedback by repo.actionMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(feedback) {
+        feedback?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            repo.actionMessage.compareAndSet(it, null)
+        }
+    }
+    var merged by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf(false) }
+    var voice by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
     var selection by remember(roomId) { mutableStateOf(emptySet<String>()) }
     val selecting = selection.isNotEmpty()
     var forward by remember(roomId) { mutableStateOf<List<Message>?>(null) }
-    var jump by remember(roomId) { mutableStateOf<Message?>(null) }
+    var jump by remember(roomId) { mutableStateOf<Pair<String?, String>?>(null) }
     var highlight by remember(roomId) { mutableStateOf<String?>(null) }
+    if (search) HistorySearch(roomId, { search = false }) {
+        search = false
+        jump = it.eventId to it.eventId
+    }
     val currentItems by rememberUpdatedState(items)
     LaunchedEffect(jump) {
         highlight = null
         val source = jump ?: return@LaunchedEffect
         try {
-            val id = source.relatesTo ?: repo.restoreLegacyReply(roomId, source.eventId) ?: error("原消息不可用")
+            val id = source.first ?: repo.restoreLegacyReply(roomId, source.second) ?: error("原消息不可用")
             if (id !in byId) {
                 val depth = kotlinx.coroutines.withTimeoutOrNull(30000) { repo.locateMessage(roomId, id) }
                     ?: error("查找超时，请重试")
@@ -254,22 +272,25 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
+            wideActions = !selecting,
             title = if (selecting) "已选择 ${selection.size} 条" else title,
             subtitle = if (selecting) null else subtitle,
             onBack = { if (selecting) selection = emptySet() else onBack() },
             right = {
                 if (selecting) TextButton(onClick = { selection = emptySet() }) { Text("取消") }
-                else
-                Box(
-                    Modifier.size(48.dp).clickable { onOpenInfo(roomId) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreHoriz,
-                        contentDescription = "聊天信息",
-                        tint = WeColors.TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                else {
+                    SearchToggle(false) { focus.clearFocus(); panel = 0; search = true }
+                    Box(
+                        Modifier.size(48.dp).clickable { onOpenInfo(roomId) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = "聊天信息",
+                            tint = WeColors.TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         )
@@ -291,7 +312,13 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                 reverseLayout = true,
                 verticalArrangement = Arrangement.Top,
                 state = listState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f).pointerInput(roomId) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        focus.clearFocus()
+                        panel = 0
+                    }
+                },
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 if (items.isEmpty() && roomId in messagesMap && !room.encrypted) {
@@ -330,17 +357,18 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                                 selecting = selecting,
                                 selected = m.eventId in selection,
                                 highlighted = highlight == m.eventId,
-                                jump = { jump = m },
+                                jump = { jump = m.relatesTo to m.eventId },
                                 onAction = { action ->
                                     if (action == "多选" && m.canForward()) {
                                         focus.clearFocus()
                                         panel = 0
                                         selection = if (m.eventId in selection) selection - m.eventId else selection + m.eventId
-                                    } else if (action == "转发") forward = listOf(m)
+                                    } else if (action == "转发") { merged = false; forward = listOf(m) }
                                     else if (action == "引用") {
                                         reply = m.eventId
                                         panel = 0
-                                        inputFocus.requestFocus()
+                                        voice = false
+                                        historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
                                     } else if (action != "多选") pending = m to action
                                 },
                                 onRetry = { repo.retryMessage(roomId, m.eventId) },
@@ -391,30 +419,34 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
             }
 
             if (selecting) {
-                TextButton(modifier = Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding(),
-                    onClick = {
-                        val chosen = msgs.filter { it.eventId in selection && it.canForward() }
-                        if (chosen.size == selection.size) forward = chosen
-                        else {
-                            selection = chosen.map { it.eventId }.toSet()
-                            Toast.makeText(context, "已移除不可用消息，请重新确认", Toast.LENGTH_SHORT).show()
-                        }
-                    }) { Text("逐条转发（${selection.size}）", color = WeColors.Action) }
-            } else {
-                when (panel) {
-                    1 -> EmojiPanel(onPick = { draft += it })
-                    2 -> PlusPanel(onPickImage = {
-                        panel = 0
-                        picker.launch("image/*")
-                    })
+                Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
+                    listOf("逐条转发", "合并转发").forEachIndexed { index, label ->
+                        TextButton(modifier = Modifier.weight(1f),
+                        onClick = {
+                            val chosen = msgs.filter { it.eventId in selection && it.canForward() }
+                            if (chosen.size == selection.size) { merged = index == 1; forward = chosen }
+                            else {
+                                selection = chosen.map { it.eventId }.toSet()
+                                Toast.makeText(context, "已移除不可用消息，请重新确认", Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text(label, color = WeColors.Action) }
+                    }
                 }
-
+            } else {
                 reply?.let { id ->
                     val target = quoteFor(roomId, id, byId[id], null, revision)
                     ReplyBar(target ?: Quote("回复", "正在读取原消息…")) { reply = null }
                 }
                 InputBar(
                     inputFocus = inputFocus,
+                    voice = voice,
+                    onVoice = { bytes, duration -> repo.sendVoice(roomId, bytes, duration, reply); reply = null },
+                    toggleVoice = {
+                        voice = !voice
+                        panel = 0
+                        if (voice) focus.clearFocus()
+                        else historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
+                    },
                     draft = draft,
                     onDraft = { v ->
                         draft = v
@@ -422,8 +454,12 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                     },
                     panel = panel,
                     onTogglePanel = { which ->
+                        voice = false
                         focus.clearFocus()
                         panel = if (panel == which) 0 else which
+                        if (which == 1 && panel == 0) historyScope.launch {
+                            withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show()
+                        }
                     },
                     onFocus = { if (panel != 0) panel = 0 },
                     onSend = {
@@ -435,12 +471,25 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                         }
                     }
                 )
+                when (panel) {
+                    1 -> EmojiPanel({ draft += it }, {
+                        if (draft.isNotEmpty()) {
+                            val iterator = android.icu.text.BreakIterator.getCharacterInstance()
+                            iterator.setText(draft)
+                            draft = draft.take(iterator.preceding(draft.length).coerceAtLeast(0))
+                        }
+                    })
+                    2 -> PlusPanel(onPickImage = {
+                        panel = 0
+                        picker.launch("image/*")
+                    })
+                }
             }
         }
     }
 
     forward?.let { batch ->
-        ForwardDialog(batch) { done ->
+        ForwardDialog(batch, merged) { done ->
             forward = null
             if (done) selection = emptySet()
         }
@@ -591,6 +640,9 @@ internal fun ImageBubble(m: Message) {
 @Composable
 private fun InputBar(
     inputFocus: FocusRequester,
+    voice: Boolean,
+    toggleVoice: () -> Unit,
+    onVoice: (ByteArray, Long) -> Unit,
     draft: String,
     onDraft: (String) -> Unit,
     panel: Int,
@@ -598,25 +650,18 @@ private fun InputBar(
     onFocus: () -> Unit,
     onSend: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).then(if (panel == 0) Modifier.navigationBarsPadding() else Modifier)) {
         HorizontalDivider(thickness = 0.6.dp, color = WeColors.Divider)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).clickable { onTogglePanel(1) },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Mood,
-                    contentDescription = "表情",
-                    tint = if (panel == 1) WeColors.Action else WeColors.TextPrimary,
-                    modifier = Modifier.size(26.dp)
-                )
+            IconButton(toggleVoice) {
+                Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
+                    if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
-            Spacer(Modifier.width(4.dp))
-            BasicTextField(
+            if (voice) VoiceButton(Modifier.weight(1f), onVoice)
+            else BasicTextField(
                 value = draft,
                 onValueChange = onDraft,
                 modifier = Modifier
@@ -634,13 +679,18 @@ private fun InputBar(
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 decorationBox = { inner ->
                     Box {
-                        if (draft.isEmpty()) Text("发消息", color = WeColors.TextHint, fontSize = 16.sp)
+                        if (draft.isEmpty() && panel == 0) Text("发消息", color = WeColors.TextHint, fontSize = 16.sp)
                         inner()
                     }
                 }
             )
-            Spacer(Modifier.width(6.dp))
-            if (draft.isNotBlank()) {
+            IconButton({ onTogglePanel(1) }) {
+                Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
+                    if (panel == 1) "切换键盘" else "表情",
+                    if (panel == 1) Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp)
+                    else Modifier.size(31.dp))
+            }
+            if (!voice && draft.isNotBlank()) {
                 Box(
                     Modifier
                         .heightIn(min = 48.dp)
@@ -681,18 +731,73 @@ private val EMOJIS = listOf(
 )
 
 @Composable
-private fun EmojiPanel(onPick: (String) -> Unit) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(48.dp),
-        modifier = Modifier.fillMaxWidth().height(200.dp).background(WeColors.BottomBar),
-        contentPadding = PaddingValues(8.dp)
-    ) {
-        items(EMOJIS) { e ->
-            Box(
-                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).clickable { onPick(e) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(e, fontSize = 24.sp)
+private fun EmojiPanel(onPick: (String) -> Unit, erase: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("emoji", 0) }
+    var recent by remember { mutableStateOf(prefs.getString("recent", "").orEmpty().split(" ").filter { it.isNotBlank() }) }
+    var favorites by remember { mutableStateOf(prefs.getString("favorites", "").orEmpty().split(" ").filter { it.isNotBlank() }) }
+    var category by remember { mutableIntStateOf(0) }
+    var search by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val tags = remember {
+        ("开心笑 露齿笑 笑哭 大笑 微笑 天使 微笑 倒脸 眨眼 喜欢爱心 爱心 亲亲 吐舌 鬼脸 拥抱 思考 " +
+            "偷笑 嘘 无语 睡觉 困 大哭 流泪 委屈 哼 生气 爆炸 惊讶 冷汗 害怕 庆祝 酷 " +
+            "眼镜 研究 点赞 差评 好 胜利 握手 鼓掌 谢谢 加油 看眼睛 礼花 彩球 爱心 伤心 火 " +
+            "星星 月亮 太阳 花 好运 西瓜 咖啡 啤酒 音乐 相机 成功 错误 问号 感叹 满分 玫瑰花").split(" ")
+    }
+    val groups = listOf(EMOJIS, favorites, EMOJIS.subList(34, 43), EMOJIS.drop(43))
+    val labels = listOf("所有表情", "收藏 · 长按表情添加或移除", "手势", "生活")
+    Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ search = !search; query = "" }) {
+                Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
+            }
+            repeat(4) { index ->
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (!search && category == index) WeColors.Divider else Color.Transparent)
+                    .clickable { category = index; search = false; query = "" }, contentAlignment = Alignment.Center) {
+                    when (index) {
+                        0 -> Icon(Icons.Outlined.Mood, "所有表情", Modifier.size(27.dp))
+                        1 -> Icon(Icons.Outlined.FavoriteBorder, "收藏")
+                        else -> Text(if (index == 2) "👌" else "🌹", fontSize = 22.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
+        }
+        if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
+        Spacer(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp).width(42.dp).height(4.dp)
+            .background(WeColors.Divider, CircleShape))
+        key(category, search, query) {
+            LazyVerticalGrid(columns = GridCells.Fixed(8), modifier = Modifier.fillMaxWidth().height(if (search) 156.dp else 258.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp)) {
+                fun section(title: String, list: List<String>) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text(title, Modifier.padding(8.dp), color = WeColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    items(list) { emoji ->
+                        Box(Modifier.height(44.dp).combinedClickable(onLongClick = {
+                            val remove = emoji in favorites
+                            favorites = if (remove) favorites - emoji else favorites + emoji
+                            prefs.edit().putString("favorites", favorites.joinToString(" ")).apply()
+                            Toast.makeText(context, if (remove) "已取消收藏" else "已收藏", Toast.LENGTH_SHORT).show()
+                        }, onClick = {
+                            recent = (listOf(emoji) + recent).distinct().take(8)
+                            prefs.edit().putString("recent", recent.joinToString(" ")).apply()
+                            onPick(emoji)
+                        }), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 25.sp) }
+                    }
+                }
+                if (search) {
+                    val matches = EMOJIS.filterIndexed { index, emoji ->
+                        emoji.contains(query.trim()) || tags[index].contains(query.trim())
+                    }
+                    section(if (matches.isEmpty()) "未找到表情" else "搜索结果", matches)
+                } else {
+                    if (category == 0 && recent.isNotEmpty()) section("最近使用", recent)
+                    section(labels[category], groups[category])
+                }
             }
         }
     }
@@ -701,7 +806,7 @@ private fun EmojiPanel(onPick: (String) -> Unit) {
 @Composable
 private fun PlusPanel(onPickImage: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(132.dp).background(WeColors.BottomBar).padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding().height(132.dp).padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Column(

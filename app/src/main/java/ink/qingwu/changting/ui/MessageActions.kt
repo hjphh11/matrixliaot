@@ -80,27 +80,50 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
     val photo = m.kind == "image"
     val caption = photo && m.filename != null && m.body != m.filename
     val hold = { if (!selecting) menu = true }
-    val framed = !photo || quote != null || caption
-    Box {
+    val framed = !photo || caption
+    var detail by remember { mutableStateOf(false) }
+    val play = if (m.kind == "audio") rememberVoicePlayer() else null
+    if (detail) BundleDialog(m, image) { detail = false }
+    Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Column(Modifier.clip(RoundedCornerShape(6.dp))
             .background(if (!framed) Color.Transparent else if (mine) WeColors.BubbleMine else Color.White)
             .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
                 onClickLabel = if (photo) "查看大图" else null,
-                onClick = { if (selecting) action("多选") else if (photo) m.mediaUrl?.let(image) })
+                onClick = {
+                    when {
+                        selecting -> action("多选")
+                        photo -> m.mediaUrl?.let(image)
+                        m.bundle != null -> detail = true
+                        m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
+                    }
+                })
             .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (quote != null) QuotePreview(quote, Modifier.combinedClickable(
-                onLongClick = hold, onClickLabel = "跳转到原消息",
-                onClick = { if (selecting) action("多选") else jump() }))
             if (photo) ImageBubble(m)
-            if (!photo || caption) {
+            if (m.bundle != null) {
+                Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text("查看合并消息 ›", color = WeColors.TextSecondary, fontSize = 12.sp)
+            } else if (!photo || caption) {
                 val text = when (m.kind) {
                     "encrypted" -> "加密消息（当前版本暂不支持解密）"
-                    "file", "video", "audio" -> fileCardText(m)
+                    "audio" -> "▶  " + m.body
+                    "file", "video" -> fileCardText(m)
                     "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
                     else -> m.body.ifBlank { "[空消息]" }
                 }
                 Text(text, fontSize = 16.sp, lineHeight = 22.sp, color = WeColors.TextPrimary)
+            }
+        }
+        if (quote != null) {
+            Spacer(Modifier.height(5.dp))
+            Row(Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(.075f))
+                .combinedClickable(onLongClick = hold, onClickLabel = "跳转到原消息",
+                    onClick = { if (selecting) action("多选") else jump() })
+                .padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                quote.image?.let { MatrixImage(it, Modifier.size(32.dp).padding(end = 4.dp), thumbPx = 240) }
+                Text("${quote.author}：${quote.text}", fontSize = 13.sp, lineHeight = 19.sp,
+                    color = Color(0xFF606360), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (menu && (m.kind != "encrypted" || m.status in setOf("sent", "failed"))) {
@@ -108,7 +131,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
             val options = buildList {
                 if (m.canForward()) add("转发" to Icons.AutoMirrored.Outlined.Forward)
                 if (m.kind != "encrypted") add("复制" to Icons.Outlined.ContentCopy)
-                if (mine && sent && m.kind in setOf("text", "notice", "emote", "image")) add("编辑" to Icons.Outlined.Edit)
+                if (mine && sent && m.bundle == null && m.kind in setOf("text", "notice", "emote", "image")) add("编辑" to Icons.Outlined.Edit)
                 if (sent || m.status == "failed") add("删除" to Icons.Outlined.Delete)
                 if (m.canForward()) add("多选" to Icons.Outlined.Checklist)
                 if (sent && m.kind != "encrypted") add("引用" to Icons.Outlined.FormatQuote)
@@ -141,7 +164,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, selecting: 
 private data class Recipient(val name: String, val id: String, val avatar: String?, val contact: Boolean)
 
 @Composable
-internal fun ForwardDialog(messages: List<Message>, close: (Boolean) -> Unit) {
+internal fun ForwardDialog(messages: List<Message>, merged: Boolean, close: (Boolean) -> Unit) {
     val repo = LocalRepo.current
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val contacts by repo.contacts.collectAsStateWithLifecycle()
@@ -194,7 +217,7 @@ internal fun ForwardDialog(messages: List<Message>, close: (Boolean) -> Unit) {
                 }
             } else {
                 Text(recipient.id, fontSize = 12.sp)
-                Text("逐条转发 ${messages.size} 条消息", Modifier.padding(vertical = 12.dp))
+                Text("${if (merged) "合并" else "逐条"}转发 ${messages.size} 条消息", Modifier.padding(vertical = 12.dp))
                 if (busy || sent > 0) Text("已发送 $sent / ${messages.size}")
                 error?.let { Text(it, color = WeColors.ErrorText) }
             }
@@ -206,7 +229,10 @@ internal fun ForwardDialog(messages: List<Message>, close: (Boolean) -> Unit) {
             scope.launch {
                 try {
                     val room = if (recipient.contact) repo.openDirect(recipient.id).getOrThrow() else recipient.id
-                    while (sent < messages.size) {
+                    if (merged) {
+                        repo.forwardTogether(room, messages)
+                        sent = messages.size
+                    } else while (sent < messages.size) {
                         repo.forward(room, messages[sent])
                         sent++
                     }

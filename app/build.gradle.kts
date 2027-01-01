@@ -12,8 +12,8 @@ android {
         applicationId = "ink.qingwu.changting"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.8.0"
+        versionCode = 11
+        versionName = "1.9.0"
     }
 
     buildFeatures {

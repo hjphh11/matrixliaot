@@ -1,5 +1,6 @@
 package ink.qingwu.changting.data
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -203,6 +204,33 @@ class MatrixApi(
         val raw = getCancellable(url.toString())
         if (raw.code !in 200..299) throw errorFrom(raw)
         Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
+    suspend fun changeName(user: String, name: String) = withContext(Dispatchers.IO) {
+        val raw = send("PUT", cs("/profile/${enc(user)}/displayname"),
+            jsonBody = buildJsonObject { put("displayname", name) }.toString())
+        if (raw.code !in 200..299) throw errorFrom(raw)
+    }
+
+    suspend fun access(room: String) = withContext(Dispatchers.IO) {
+        val raw = send("GET", cs("/rooms/${enc(room)}/state"))
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        val events = (Json.parseToJsonElement(String(raw.bytes)) as JsonArray).mapNotNull { it as? JsonObject }
+        fun state(type: String) = events.firstOrNull { it.str("type") == type && it.str("state_key") == "" }
+        val create = state("m.room.create") ?: error("未取得房间创建信息")
+        val info = create.obj("content") ?: error("缺少房间信息")
+        val permanent = (info.str("room_version")?.toIntOrNull() ?: 1) >= 12
+        val owners = buildSet {
+            create.str("sender")?.let { add(it) }
+            if (permanent) (info["additional_creators"] as? JsonArray)?.forEach { it.strOrNull()?.let { id -> add(id) } }
+        }
+        RoomAccess(owners, state("m.room.power_levels")?.obj("content"),
+            permanent)
+    }
+
+    suspend fun putState(room: String, type: String, content: JsonObject) = withContext(Dispatchers.IO) {
+        val raw = send("PUT", cs("/rooms/${enc(room)}/state/$type/"), jsonBody = content.toString())
+        if (raw.code !in 200..299) throw errorFrom(raw)
     }
 
     suspend fun setAvatar(userId: String, mxc: String) = withContext(Dispatchers.IO) {
@@ -503,4 +531,23 @@ class MatrixApi(
         }
         if (raw.code in 200..299) raw.bytes else null
     }
+}
+
+data class RoomAccess(val owners: Set<String>, val power: JsonObject?, val permanent: Boolean) {
+    fun level(id: String): Int = when {
+        id in owners && permanent -> Int.MAX_VALUE
+        id in owners && power == null -> 100
+        else -> power?.obj("users")?.int(id) ?: power?.int("users_default") ?: 0
+    }
+    fun allowed(id: String, type: String) = level(id) >=
+        (power?.obj("events")?.int(type) ?: power?.int("state_default") ?: 50)
+    fun role(id: String) = when {
+        id in owners -> "房主"
+        level(id) >= 50 -> "管理员"
+        level(id) != 0 -> "权限 ${level(id)}"
+        else -> "成员"
+    }
+    fun manage(me: String, id: String) = me != id && id !in owners &&
+        allowed(me, "m.room.power_levels") && level(me) > maxOf(50, level(id)) &&
+        (power?.int("users_default") ?: 0) < 50
 }

@@ -9,7 +9,7 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * 本地缓存（SQLite 原生 API，不引 Room/KSP）：房间、消息、成员、键值 meta。
  */
-class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "changting.db", null, 1) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "changting.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -55,6 +55,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
                 edited INTEGER DEFAULT 0,
                 redacted INTEGER DEFAULT 0,
                 status TEXT DEFAULT 'sent',
+                bundle TEXT,
                 txn_id TEXT
             )"""
         )
@@ -72,7 +73,9 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
         db.execSQL("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE messages ADD COLUMN bundle TEXT")
+    }
 
     // ------------------------------------------------------------------ meta
 
@@ -186,11 +189,11 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
-    fun clearRoomHistory(roomId: String) {
+    fun clearRoomHistory(roomId: String, keepPinned: Boolean = false) {
         writableDatabase.apply {
             delete("messages", "room_id=?", arrayOf(roomId))
             execSQL("UPDATE rooms SET last_ts=0,last_body='',last_sender=NULL,last_event_id=NULL,unread=0,highlight=0 WHERE room_id=?", arrayOf(roomId))
-            removeMeta("pinned:$roomId")
+            if (!keepPinned) removeMeta("pinned:$roomId")
             removeMeta("unread:$roomId")
             removeMeta("older:$roomId")
             val prefix = "history:${roomId.length}:$roomId:"
@@ -443,6 +446,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
         edited = getInt(getColumnIndexOrThrow("edited")) != 0,
         redacted = getInt(getColumnIndexOrThrow("redacted")) != 0,
         status = getString(getColumnIndexOrThrow("status")) ?: "sent",
+        bundle = getString(getColumnIndexOrThrow("bundle")),
         txnId = getString(getColumnIndexOrThrow("txn_id"))
     ).withoutReplyFallback()
 
@@ -465,6 +469,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
         put("edited", if (m.edited) 1 else 0)
         put("redacted", if (m.redacted) 1 else 0)
         put("status", m.status)
+        put("bundle", m.bundle)
         put("txn_id", m.txnId)
     }
 
@@ -504,6 +509,25 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     ).use { if (it.moveToFirst()) it.toMessage() else null }
 
     @Synchronized
+    fun searchHistory(room: String, query: String): List<Message> = readableDatabase.rawQuery(
+        """SELECT * FROM messages WHERE room_id=? AND redacted=0 AND kind NOT IN ('reaction','system','encrypted')
+            AND (instr(lower(body),lower(?))>0 OR instr(lower(sender_name),lower(?))>0)
+            ORDER BY ts DESC, rowid DESC""", arrayOf(room, query, query)
+    ).use { cursor ->
+        buildList {
+            while (size < 200 && cursor.moveToNext()) {
+                val message = cursor.toMessage()
+                if (message.body.contains(query, true) || message.senderName.contains(query, true)) add(message)
+            }
+        }
+    }
+
+    @Synchronized
+    fun historyCounts(): Map<String, Long> = readableDatabase.rawQuery(
+        "SELECT room_id, COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system') GROUP BY room_id", null
+    ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getLong(1)) } }
+
+    @Synchronized
     fun historyDepth(room: String, ts: Long): Int = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM messages WHERE room_id=? AND ts>=?", arrayOf(room, ts.toString())
     ).use { it.moveToFirst(); it.getInt(0) }
@@ -536,7 +560,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun redactMessage(eventId: String) {
-        writableDatabase.execSQL("UPDATE messages SET redacted=1, body='', media_url=NULL, filename=NULL WHERE event_id=?", arrayOf(eventId))
+        writableDatabase.execSQL("UPDATE messages SET redacted=1, body='', bundle=NULL, media_url=NULL, filename=NULL WHERE event_id=?", arrayOf(eventId))
     }
 
     @Synchronized

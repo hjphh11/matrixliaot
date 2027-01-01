@@ -1,5 +1,10 @@
 package ink.qingwu.changting.ui
 
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.nativeCanvas
+import ink.qingwu.changting.data.RoomSummary
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,7 +14,6 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -38,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun EditableAvatar(session: Session) {
+internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
     val context = LocalContext.current
     val repo = LocalRepo.current
     val scope = rememberCoroutineScope()
@@ -48,7 +51,7 @@ internal fun EditableAvatar(session: Session) {
         if (uri != null) scope.launch {
             busy = true
             try {
-                preview = withContext(Dispatchers.IO) { squareAvatar(context, uri) }
+                preview = withContext(Dispatchers.IO) { decodeAvatar(context, uri) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -60,7 +63,7 @@ internal fun EditableAvatar(session: Session) {
     }
     Box(Modifier.size(68.dp).clickable(enabled = !busy, role = Role.Button,
         onClickLabel = "更换头像") { picker.launch("image/*") }) {
-        WeAvatar(session.avatarUrl, session.displayName ?: "我", 64.dp, corner = 8.dp)
+        WeAvatar(if (room == null) session.avatarUrl else room.avatarUrl, room?.name ?: session.displayName ?: "我", 64.dp, corner = 8.dp)
         Box(Modifier.align(Alignment.BottomEnd).background(Color.White, CircleShape).padding(2.dp)
             .background(WeColors.Action, CircleShape).size(24.dp), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(15.dp), color = Color.White, strokeWidth = 2.dp)
@@ -68,14 +71,34 @@ internal fun EditableAvatar(session: Session) {
         }
     }
     preview?.let { bitmap ->
+        var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
+        var center by remember(bitmap) { mutableStateOf(Offset(bitmap.width / 2f, bitmap.height / 2f)) }
+        val side = (minOf(bitmap.width, bitmap.height) / zoom).toInt().coerceAtLeast(1)
+        val x = (center.x - side / 2f).toInt().coerceIn(0, bitmap.width - side)
+        val y = (center.y - side / 2f).toInt().coerceIn(0, bitmap.height - side)
+        val crop = android.graphics.Rect(x, y, x + side, y + side)
         AlertDialog(
             onDismissRequest = { if (!busy) preview = null },
             title = { Text("更换头像", fontSize = 18.sp) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Image(bitmap.asImageBitmap(), "头像预览", Modifier.size(160.dp).clip(RoundedCornerShape(18.dp)))
+                    androidx.compose.foundation.Canvas(Modifier.size(224.dp).clip(RoundedCornerShape(12.dp))
+                        .pointerInput(bitmap, busy) {
+                            if (!busy) detectTransformGestures { point, pan, scale, _ ->
+                                val old = minOf(bitmap.width, bitmap.height) / zoom
+                                zoom = (zoom * scale).coerceIn(1f, 6f)
+                                val next = minOf(bitmap.width, bitmap.height) / zoom
+                                val moved = center - pan * (old / size.width) +
+                                    (point / size.width.toFloat() - Offset(.5f, .5f)) * (old - next)
+                                center = Offset(moved.x.coerceIn(next / 2, bitmap.width - next / 2),
+                                    moved.y.coerceIn(next / 2, bitmap.height - next / 2))
+                            }
+                        }) {
+                        drawContext.canvas.nativeCanvas.drawBitmap(bitmap, crop, android.graphics.RectF(0f, 0f, size.width, size.height),
+                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    }
                     Spacer(Modifier.height(12.dp))
-                    Text("确认后将更新你的 Matrix 账号头像。", color = WeColors.TextSecondary)
+                    Text("双指缩放，拖动调整头像位置", color = WeColors.TextSecondary)
                 }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { preview = null }) { Text("取消") } },
@@ -86,11 +109,11 @@ internal fun EditableAvatar(session: Session) {
                         try {
                             val jpeg = withContext(Dispatchers.Default) {
                                 ByteArrayOutputStream().use {
-                                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it))
+                                    check(cropAvatar(bitmap, crop).compress(Bitmap.CompressFormat.JPEG, 90, it))
                                     it.toByteArray()
                                 }
                             }
-                            repo.updateAvatar(jpeg)
+                            repo.updateAvatar(jpeg, room?.roomId)
                             preview = null
                             repo.actionMessage.value = "头像已更新"
                         } catch (e: CancellationException) {
@@ -108,7 +131,7 @@ internal fun EditableAvatar(session: Session) {
     }
 }
 
-private fun squareAvatar(context: Context, uri: Uri): Bitmap {
+private fun decodeAvatar(context: Context, uri: Uri): Bitmap {
     val resolver = context.contentResolver
     val source = if (Build.VERSION.SDK_INT >= 28) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
@@ -132,16 +155,16 @@ private fun squareAvatar(context: Context, uri: Uri): Bitmap {
         if (transform.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height,
             transform, true).also { decoded.recycle() }
     }
-    val side = minOf(source.width, source.height)
-    val size = minOf(side, 640)
-    val left = (source.width - side) / 2
-    val top = (source.height - side) / 2
+    return source
+}
+
+private fun cropAvatar(source: Bitmap, rect: android.graphics.Rect): Bitmap {
+    val size = minOf(rect.width(), 640)
     return createBitmap(size, size).also { output ->
         android.graphics.Canvas(output).apply {
             drawColor(android.graphics.Color.WHITE)
-            drawBitmap(source, android.graphics.Rect(left, top, left + side, top + side),
-                android.graphics.Rect(0, 0, size, size), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            drawBitmap(source, rect, android.graphics.Rect(0, 0, size, size),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         }
-        source.recycle()
     }
 }

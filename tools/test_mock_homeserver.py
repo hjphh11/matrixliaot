@@ -89,6 +89,15 @@ class RoomTests(unittest.TestCase):
         self.api(f"rooms/{room}/messages?dir=b&from=invalid", expected=400)
         self.api("rooms/!unknown:example.org/messages?dir=b", expected=403)
 
+    def test_room_settings(self):
+        path = f"rooms/!lobby:{mock.SERVER}/state"
+        for kind, body in [("m.room.name", {"name": "新房间"}),
+                           ("m.room.avatar", {"url": f"mxc://{mock.SERVER}/avatar_lobby"}),
+                           ("m.room.power_levels", {"users": {mock.SELF: 100, "@lin:10.0.2.2": 50}})]:
+            self.api(path + "/" + kind + "/", body, method="PUT")
+            state = self.api(path)
+            self.assertEqual([body], [e["content"] for e in state if e["type"] == kind])
+
     def test_avatar_change(self):
         profile = "profile/" + quote(mock.SELF)
         self.addCleanup(mock.PROFILE.pop, "avatar_url", None)
