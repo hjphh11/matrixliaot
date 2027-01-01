@@ -5,7 +5,7 @@
 - 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.8.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
-- [下载长亭 1.8.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.8.0/changting-1.8.0-debug.apk) · [雨云 1.7.1 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.7.1-debug.apk)（调试签名）
+- [下载长亭 1.8.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.8.0/changting-1.8.0-debug.apk) · [雨云 1.8.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.8.0-debug.apk)（调试签名）
 
 ## 应用内更新
 
