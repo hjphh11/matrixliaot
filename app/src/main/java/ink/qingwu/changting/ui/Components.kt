@@ -20,7 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -195,19 +196,23 @@ fun WeTopBar(
 @Composable
 fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return
+    val diameter = when {
+        count < 10 -> 18.dp
+        count < 100 -> 20.dp
+        else -> 22.dp
+    }
+    // Keep the label inside the circle even with a large system font scale.
+    val labelSize = with(LocalDensity.current) { (if (count > 99) 10.dp else 11.dp).toSp() }
     Box(
-        modifier = modifier
-            .heightIn(min = 18.dp)
-            .widthIn(min = 18.dp)
-            .clip(CircleShape)
-            .background(WeColors.Badge)
-            .padding(horizontal = 5.dp),
+        modifier = modifier.requiredSize(diameter).background(WeColors.Badge, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
             color = Color.White,
-            fontSize = 11.sp,
+            fontSize = labelSize,
+            lineHeight = labelSize,
+            softWrap = false,
             fontWeight = FontWeight.Medium,
             maxLines = 1
         )
@@ -216,7 +221,7 @@ fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
 
 @Composable
 fun RedDot(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.size(8.dp).clip(CircleShape).background(WeColors.Badge))
+    Box(modifier = modifier.requiredSize(8.dp).background(WeColors.Badge, CircleShape))
 }
 
 @Composable

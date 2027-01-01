@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7.0",
-  "size": 22226950,
-  "sha256": "ee433ccd6a525221deaba017af40209c0ed76c396553425fe3b1e95b8c9be17e",
-  "notes": "新增文字和图片引用回复，长按消息可复制、编辑、撤回或从本机删除。修复旧版引用直接显示 Matrix 原始文本的问题。"
+  "versionCode": 9,
+  "versionName": "1.7.1",
+  "size": 21810602,
+  "sha256": "2d676f2e50d6e169e972e8f5312c64ae26e187cfa997ce3f0f64574259d1492a",
+  "notes": "修复消息列表和底部导航未读角标变形的问题，数字和纯红点均保持正圆。"
 }
