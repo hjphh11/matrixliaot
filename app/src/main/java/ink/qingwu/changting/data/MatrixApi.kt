@@ -273,6 +273,19 @@ class MatrixApi(
             ?: throw MatrixException("M_BAD_JSON", raw.code, "服务器未返回 event_id")
     }
 
+    suspend fun redact(room: String, id: String, txn: String) = withContext(Dispatchers.IO) {
+        val raw = send("PUT", cs("/rooms/${enc(room)}/redact/${enc(id)}/${enc(txn)}"), jsonBody = "{}")
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        if (Json.parseToJsonElement(String(raw.bytes)).jsonObject.str("event_id") == null)
+            throw MatrixException.local("服务器未确认撤回")
+    }
+
+    suspend fun roomEvent(room: String, id: String): JsonObject = withContext(Dispatchers.IO) {
+        val raw = send("GET", cs("/rooms/${enc(room)}/event/${enc(id)}"))
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
     suspend fun sendTyping(roomId: String, userId: String, typing: Boolean, timeoutMs: Int = 4000) = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("typing", typing)

@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6.0",
-  "size": 21761410,
-  "sha256": "1968b2090584a16d63e06e63e32945c56feb8e6b450e19079a6dbcf3e88e4345",
-  "notes": "新增应用内更新。可在「我 → 检查更新」选择 GitHub 或雨云下载，查看下载进度，并在安装前校验版本、文件完整性和签名。"
+  "versionCode": 8,
+  "versionName": "1.7.0",
+  "size": 22226950,
+  "sha256": "ee433ccd6a525221deaba017af40209c0ed76c396553425fe3b1e95b8c9be17e",
+  "notes": "新增文字和图片引用回复，长按消息可复制、编辑、撤回或从本机删除。修复旧版引用直接显示 Matrix 原始文本的问题。"
 }

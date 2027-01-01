@@ -7,6 +7,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import ink.qingwu.changting.push.PushController
 import ink.qingwu.changting.push.PushNotifier
 import java.io.File
@@ -78,6 +79,7 @@ class ChatRepository(context: Context) {
     private var directMap: MutableMap<String, MutableList<String>> = HashMap()
 
     val session = MutableStateFlow<Session?>(null)
+    val messageRevision = MutableStateFlow(0L)
     val rooms = MutableStateFlow<List<RoomSummary>>(emptyList())
     val contacts = MutableStateFlow<List<Contact>>(emptyList())
     val messages = MutableStateFlow<Map<String, List<Message>>>(emptyMap())
@@ -235,6 +237,7 @@ class ChatRepository(context: Context) {
         }
         scope.launch {
             previous?.dispose()
+            File(appContext.cacheDir, "clipboard").deleteRecursively()
             pending?.forEach { it.delete() }
         }
         activeRoomId = null
@@ -837,6 +840,13 @@ class ChatRepository(context: Context) {
         val ts = ev.long("origin_server_ts") ?: System.currentTimeMillis()
         val content = ev.obj("content") ?: JsonObject(emptyMap())
 
+        if (db.deleted(roomId, eventId)) return
+        if (type in setOf("m.room.message", "m.sticker", "m.room.encrypted") && (ev.obj("unsigned")?.obj("redacted_because") != null ||
+                db.getMessage(eventId)?.redacted == true)) {
+            db.upsertMessage(Message(eventId, roomId, sender, db.memberName(roomId, sender), ts, "text", "", redacted = true))
+            if (!historical) updatePreview(roomId, ts, "撤回了一条消息", sender, eventId)
+            return
+        }
         // 本设备发出的消息：先清掉本地回声（~local:txn），真实事件随后写入
         if (!historical) ev.obj("unsigned")?.str("transaction_id")?.let { txn -> db.deleteLocalEcho(txn) }
 
@@ -896,6 +906,7 @@ class ChatRepository(context: Context) {
                 val target = ev.str("redacts") ?: content.str("redacts")
                 if (target != null && db.getMessage(target)?.roomId == roomId) {
                     db.redactMessage(target)
+                    messageRevision.update { it + 1 }
                     if (db.getRoom(roomId)?.lastEventId == target) db.updateRoomLastBody(roomId, "撤回了一条消息")
                 }
             }
@@ -953,8 +964,9 @@ class ChatRepository(context: Context) {
             val kind = kindOf(newContent.str("msgtype") ?: "m.text")
             val original = db.getMessage(target) ?: return
             if (original.roomId != roomId || original.sender != sender || original.redacted) return
-            if (historical && original.edited) return
+            if (kind != original.kind || (historical && original.edited)) return
             db.updateMessageContent(target, body, kind, edited = true)
+            messageRevision.update { it + 1 }
             if (db.getRoom(roomId)?.lastEventId == target) {
                 db.updateRoomLastBody(roomId, previewFor(kind, body, null))
             }
@@ -965,17 +977,17 @@ class ChatRepository(context: Context) {
         val body = content.str("body") ?: content.str("filename") ?: ""
         val info = content.obj("info")
         val mediaUrl = content.str("url")
-        val filename = content.str("filename") ?: content.str("body")
+        val filename = content.str("filename") ?: if (kind in setOf("image", "video", "file", "audio")) body else null
         val message = Message(
             eventId = eventId, roomId = roomId, sender = sender, senderName = db.memberName(roomId, sender),
             ts = ts, kind = kind, body = body, mediaUrl = mediaUrl, mime = info?.str("mimetype"),
             width = info?.int("w") ?: 0, height = info?.int("h") ?: 0, size = info?.long("size") ?: 0L,
-            filename = filename, relatesTo = relates?.str("event_id"),
+            filename = filename, relatesTo = relates?.obj("m.in_reply_to")?.str("event_id"),
             status = "sent", txnId = ev.obj("unsigned")?.str("transaction_id")
         )
         db.upsertMessage(message)
         if (historical) return
-        val preview = previewFor(kind, body, filename)
+        val preview = previewFor(kind, message.withoutReplyFallback().body, filename)
         updatePreview(roomId, ts, preview, sender, eventId)
         // 增量同步里别人的新消息 → 攒起来，本轮同步结束后统一提醒
         if (!initial && sender != selfUserId) {
@@ -1026,7 +1038,10 @@ class ChatRepository(context: Context) {
         // Existing DMs may be marked only in the account's m.direct event.
         val directIds = directMap.values.flatten().toSet()
         val list = db.listRooms().map { room ->
-            if (!room.isDirect && room.roomId in directIds) room.copy(isDirect = true) else room
+            val preview = if (room.lastBody.startsWith("> <@")) {
+                room.lastEventId?.let(db::getMessage)?.body?.replace("\n", " ")?.take(60)
+            } else null
+            room.copy(isDirect = room.isDirect || room.roomId in directIds, lastBody = preview ?: room.lastBody)
         }
         rooms.value = list
         val existingIds = list.filter { it.membership == "join" }.map { it.roomId }.toSet()
@@ -1118,7 +1133,105 @@ class ChatRepository(context: Context) {
 
     // ------------------------------------------------------------------ 发送
 
-    fun sendText(roomId: String, text: String) {
+    // Before 1.7 the reply ID was discarded. Repair visible legacy replies on demand.
+    suspend fun restoreLegacyReply(room: String, event: String): String? = withContext(Dispatchers.IO) {
+        val client = api ?: return@withContext null
+        val original = db.getMessage(event) ?: return@withContext null
+        if (original.roomId != room || original.redacted || original.status != "sent") return@withContext null
+        original.relatesTo?.let { return@withContext it }
+        try {
+            val response = client.roomEvent(room, event)
+            if (response.str("event_id") != event || response.str("room_id")?.let { it != room } == true ||
+                client !== api) return@withContext null
+            val id = response.obj("content")?.obj("m.relates_to")?.obj("m.in_reply_to")?.str("event_id")
+            if (id != null) db.restoreReply(room, event, id)
+            id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun resolveQuote(room: String, id: String, fallback: Quote?): Quote = withContext(Dispatchers.IO) {
+        val missing = Quote("回复", "原消息不可用")
+        if (db.deleted(room, id)) return@withContext Quote("回复", "原消息已从本机删除")
+        db.getMessage(id)?.let { return@withContext if (it.roomId == room) it.quote() else missing }
+        val client = api ?: return@withContext missing
+        try {
+            val event = client.roomEvent(room, id)
+            if (event.str("event_id") != id || event.str("room_id")?.let { it != room } == true || client !== api)
+                return@withContext missing
+            val content = event.obj("content") ?: return@withContext missing
+            if (event.obj("unsigned")?.obj("redacted_because") != null || content.isEmpty())
+                return@withContext Quote("回复", "原消息已撤回")
+            val sender = event.str("sender") ?: return@withContext missing
+            val name = db.memberName(room, sender)
+            when {
+                event.str("type") == "m.room.encrypted" -> Quote(name, "[加密消息]")
+                content.str("msgtype") == "m.image" -> Quote(name, "[图片]", content.str("url")?.takeIf { it.startsWith("mxc://") })
+                else -> Message(id, room, sender, name, 0, "text", content.str("body") ?: "").withoutReplyFallback().quote()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            fallback ?: missing
+        }
+    }
+
+    suspend fun changeMessage(message: Message, action: String, text: String = "") = withContext(Dispatchers.IO) {
+        val client = api ?: throw MatrixException.local("请重新登录")
+        val room = message.roomId
+        val id = message.eventId
+        val current = db.getMessage(id) ?: throw MatrixException.local("消息已不存在")
+        if (current.roomId != room || current.redacted) throw MatrixException.local("消息已失效")
+        if (action != "删除" && (current.sender != session.value?.userId || current.status != "sent"))
+            throw MatrixException.local("只能操作自己已发送的消息")
+        when (action) {
+            "编辑" -> {
+                if (text.isBlank() || current.kind !in setOf("text", "image", "notice", "emote"))
+                    throw MatrixException.local("无法编辑此消息")
+                client.sendMessage(room, newTxnId(), current.replacement(text))
+            }
+            "撤回" -> client.redact(room, id, newTxnId())
+            "删除" -> if (current.status !in setOf("failed", "sent")) throw MatrixException.local("消息正在发送")
+            else -> throw MatrixException.local("不支持的操作")
+        }
+        db.transaction {
+            if (api !== client || db.getMessage(id)?.redacted != false) return@transaction
+            when (action) {
+                "编辑" -> db.updateMessageContent(id, text, current.kind)
+                "撤回" -> db.redactMessage(id)
+                "删除" -> db.deleteMessage(current)
+            }
+            val last = db.lastVisible(room)
+            val preview = when {
+                last == null -> ""
+                last.redacted -> "撤回了一条消息"
+                else -> previewFor(last.kind, last.body, last.filename)
+            }
+            db.updateRoomLast(room, last?.ts ?: 0L, preview, last?.sender, last?.eventId)
+            if (last == null) db.updateRoomLastEventId(room, null)
+        }
+        if (action == "删除" && current.status == "failed" && current.kind == "image")
+            current.txnId?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]+")) }?.let { File(appContext.cacheDir, "pending_$it.img").delete() }
+        refreshFromDb()
+        messageRevision.update { it + 1 }
+    }
+
+    suspend fun clipboardImage(message: Message): Uri = withContext(Dispatchers.IO) {
+        val bitmap = loadImage(message.mediaUrl) ?: throw MatrixException.local("图片未加载，请联网后重试")
+        val folder = File(appContext.cacheDir, "clipboard").apply { mkdirs() }
+        folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3600000 }?.forEach { it.delete() }
+        val file = File(folder, "${UUID.randomUUID()}.png")
+        file.outputStream().use {
+            if (!bitmap.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                throw MatrixException.local("图片复制失败")
+        }
+        androidx.core.content.FileProvider.getUriForFile(appContext, appContext.packageName + ".updates", file)
+    }
+
+    fun sendText(roomId: String, text: String, reply: String? = null) {
         val s = session.value ?: return
         val mApi = api ?: return
         val body = text.trim()
@@ -1127,7 +1240,7 @@ class ChatRepository(context: Context) {
         val localId = "~local:$txn"
         val now = System.currentTimeMillis()
         val me = db.memberName(roomId, s.userId)
-        db.upsertMessage(Message(localId, roomId, s.userId, me, now, "text", body, status = "sending", txnId = txn))
+        db.upsertMessage(Message(localId, roomId, s.userId, me, now, "text", body, relatesTo = reply, status = "sending", txnId = txn))
         db.updateRoomLast(roomId, now, body.replace("\n", " ").take(60), s.userId, null)
         refreshFromDb()
         scope.launch {
@@ -1135,7 +1248,7 @@ class ChatRepository(context: Context) {
                 val eventId = mApi.sendMessage(roomId, txn, buildJsonObject {
                     put("msgtype", "m.text")
                     put("body", body)
-                })
+                }.withReply(reply))
                 db.confirmLocalEcho(localId, eventId)
                 runCatching { mApi.sendTyping(roomId, s.userId, false) }
             } catch (e: CancellationException) {
@@ -1147,7 +1260,7 @@ class ChatRepository(context: Context) {
         }
     }
 
-    fun sendImage(roomId: String, uri: Uri) {
+    fun sendImage(roomId: String, uri: Uri, reply: String? = null) {
         val cache = media
         val s = session.value ?: return
         val mApi = api ?: return
@@ -1177,7 +1290,7 @@ class ChatRepository(context: Context) {
                     Message(
                         localId, roomId, s.userId, me, now, "image", name,
                         mediaUrl = Uri.fromFile(localFile).toString(), mime = mime, width = w, height = h,
-                        size = size, filename = name, status = "uploading", txnId = txn
+                        size = size, filename = name, relatesTo = reply, status = "uploading", txnId = txn
                     )
                 )
                 db.updateRoomLast(roomId, now, "[图片]", s.userId, null)
@@ -1199,7 +1312,7 @@ class ChatRepository(context: Context) {
                         put("h", h)
                     })
                 }
-                val eventId = mApi.sendMessage(roomId, txn, content)
+                val eventId = mApi.sendMessage(roomId, txn, content.withReply(reply))
                 db.confirmLocalEcho(localId, eventId)
                 localFile.delete()
             } catch (e: CancellationException) {
@@ -1210,7 +1323,7 @@ class ChatRepository(context: Context) {
                         Message(
                             localId, roomId, s.userId, me, now, "image", name,
                             mediaUrl = "file://${localFile.absolutePath}", mime = mime, width = w, height = h,
-                            size = size, filename = name, status = "failed", txnId = txn
+                            size = size, filename = name, relatesTo = reply, status = "failed", txnId = txn
                         )
                     )
                 } else {
@@ -1260,7 +1373,7 @@ class ChatRepository(context: Context) {
                     }
                     else -> throw MatrixException.local("暂不支持重试该类型消息")
                 }
-                val realId = mApi.sendMessage(roomId, txn, content)
+                val realId = mApi.sendMessage(roomId, txn, content.withReply(m.relatesTo))
                 db.confirmLocalEcho(eventId, realId)
                 if (m.kind == "image") File(appContext.cacheDir, "pending_${txn}.img").delete()
             } catch (e: CancellationException) {
@@ -1500,6 +1613,7 @@ class ChatRepository(context: Context) {
         }
         if (type == "m.room.message" && relation?.str("rel_type") == "m.replace") {
             val target = relation.str("event_id") ?: return
+            if (db.deleted(roomId, target)) return
             if (db.getMessage(target) == null) {
                 if (db.getMeta(prefix + target) == null) db.putMeta(prefix + target, event.toString())
             } else applyTimelineEvent(roomId, event, true, me, historical = true)

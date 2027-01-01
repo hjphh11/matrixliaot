@@ -180,6 +180,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
             clearRoomHistory(roomId)
             removeMeta("hidden:$roomId")
             removeMeta("cleared:$roomId")
+            val deleted = "deleted:${roomId.length}:$roomId:"
+            delete("meta", "substr(key,1,?)=?", arrayOf(deleted.length.toString(), deleted))
         }
     }
 
@@ -274,7 +276,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
-    fun updateRoomLastEventId(roomId: String, eventId: String) {
+    fun updateRoomLastEventId(roomId: String, eventId: String?) {
         writableDatabase.execSQL("UPDATE rooms SET last_event_id=? WHERE room_id=?", arrayOf(eventId, roomId))
     }
 
@@ -442,7 +444,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
         redacted = getInt(getColumnIndexOrThrow("redacted")) != 0,
         status = getString(getColumnIndexOrThrow("status")) ?: "sent",
         txnId = getString(getColumnIndexOrThrow("txn_id"))
-    )
+    ).withoutReplyFallback()
 
     private fun messageValues(m: Message) = ContentValues().apply {
         put("event_id", m.eventId)
@@ -479,6 +481,29 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
+    fun restoreReply(room: String, event: String, target: String) {
+        writableDatabase.execSQL(
+            "UPDATE messages SET relates_to=? WHERE room_id=? AND event_id=? AND relates_to IS NULL AND redacted=0",
+            arrayOf(target, room, event)
+        )
+    }
+
+    @Synchronized
+    fun deleteMessage(message: Message) {
+        writableDatabase.delete("messages", "room_id=? AND event_id=?", arrayOf(message.roomId, message.eventId))
+        if (message.status == "sent") putMeta("deleted:${message.roomId.length}:${message.roomId}:${message.eventId}", "1")
+    }
+
+    @Synchronized
+    fun deleted(roomId: String, id: String) = getMeta("deleted:${roomId.length}:$roomId:$id") != null
+
+    @Synchronized
+    fun lastVisible(roomId: String): Message? = readableDatabase.rawQuery(
+        "SELECT * FROM messages WHERE room_id=? AND kind!='reaction' ORDER BY ts DESC, rowid DESC LIMIT 1",
+        arrayOf(roomId)
+    ).use { if (it.moveToFirst()) it.toMessage() else null }
+
+    @Synchronized
     fun messageCount(): Long = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system')", null
     ).use { it.moveToFirst(); it.getLong(0) }
@@ -506,7 +531,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun redactMessage(eventId: String) {
-        writableDatabase.execSQL("UPDATE messages SET redacted=1 WHERE event_id=?", arrayOf(eventId))
+        writableDatabase.execSQL("UPDATE messages SET redacted=1, body='', media_url=NULL, filename=NULL WHERE event_id=?", arrayOf(eventId))
     }
 
     @Synchronized

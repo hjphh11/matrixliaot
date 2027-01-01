@@ -2,14 +2,14 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.6.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.7.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector，**没有引入第三方 Matrix SDK**
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2025.10.01 / minSdk 26（Android 8+）/ targetSdk 37
-- [下载长亭 1.6.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.6.0/changting-1.6.0-debug.apk) · [雨云下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.6.0-debug.apk)（调试签名）
+- [下载长亭 1.7.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.7.0/changting-1.7.0-debug.apk) · [雨云下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.7.0-debug.apk)（调试签名）
 
 ## 应用内更新
 
-从旧版首次升级到 1.6.0 需手动下载安装包。以后打开「我 → 检查更新」，选择 GitHub 或雨云，查看新版说明后点击下载。可取消下载、切换来源重试。安装前会核对 SHA-256、大小、包名、版本与签名。首次安装需在系统设置中授权长亭安装应用，并在 Android 安装器中确认。
+1.5.0 及更早版本需手动下载安装包。以后打开「我 → 检查更新」，选择 GitHub 或雨云，查看新版说明后点击下载。可取消下载、切换来源重试。安装前会核对 SHA-256、大小、包名、版本与签名。首次安装需在系统设置中授权长亭安装应用，并在 Android 安装器中确认。
 
 ## 功能总览
 
@@ -17,6 +17,7 @@
 |---|---|
 | **登录** | 默认填入 `martix`（对应 `matrix.qingwu.ink`），支持手填服务器（自建域名 / `http://` 内网地址 / `:8448`）；用户名可写 `@user:server`（自动以冒号后域名作服务器）；密码显隐；`/login` 流程预检；实时阶段提示「检测服务器 → 已适配 XXX · 规范 vX · 认证/旧版媒体 → 正在登录」；中文错误归一化 |
 | **消息列表** | 头像/名称/最近消息预览/时间（今天 HH:mm / 昨天 / 周X / 日期）/未读红点（99+）/高亮小红点；群邀请行（拒绝 / 接受）；断线黄色提示条或「正在同步…」；标题显示「长亭(未读总数)」 |
+| **长按消息** | 引用回复、复制文字或图片、删除本机消息。本人发送的文字和图片支持编辑文字或图片说明、向服务器请求撤回。引用显示原消息作者及文字或图片缩略图 |
 | **聊天页** | 微信同款绿气泡（自己 `#95EC69`、对方白色、圆角 6dp、自己的消息靠右并显示个人头像）；群聊显示发言人昵称；5 分钟时间分隔；系统消息（进群/退群/改名/改公告）；撤回提示；表情回应聚合（👍 2 形式）；图片消息（圆角缩略图、点击全屏黑底查看、再点/返回关闭）；加密房间提示条；发送中菊花、失败红色「!」点击重试；「正在输入…」显示在标题副文案 |
 | **输入栏** | 表情面板（64 个常用 emoji，点选插入）；加号面板 → 图片（系统相册选择器 → 上传 → `m.image`）；多行输入（最多 5 行，随内容增高）；有内容时右侧出现绿色「发送」；输入节流发送 typing；进入/停留房间自动发已读回执 |
 | **通讯录** | 聚合所有已加入房间的成员（按 user_id 去重），展示昵称与 mxid；点一下发起私聊：`m.direct` 里已有私聊房间则直接进入，否则 `createRoom`（`is_direct` + `trusted_private_chat` + 邀请对方） |
@@ -67,9 +68,9 @@ cd D:/zm/matrixliaot
 # 或设置环境变量 ANDROID_HOME
 
 ./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk（与 dist/changting-1.6.0-debug.apk 同源）
+# 产物：app/build/outputs/apk/debug/app-debug.apk（与 dist/changting-1.7.0-debug.apk 同源）
 
-adb install -r dist/changting-1.6.0-debug.apk
+adb install -r dist/changting-1.7.0-debug.apk
 ```
 
 ### 登录
@@ -130,7 +131,7 @@ matrixliaot/
 │        ├─ ui/                             # Theme / Components / Login / Home / Chats / Contacts / Discover / Me / Chat / RoomInfo
 │        └─ util/TimeFormat.kt              # 列表时间 / 聊天时间 / 相对时间 / 文件大小
 ├─ tools/mock_homeserver.py                 # 本地测试服务器（现代 / legacy + `/_mock/send` 注入 + pushers/推送网关转发 + 50ms 长轮询）
-├─ dist/changting-1.6.0-debug.apk           # 可安装包
+├─ dist/changting-1.7.0-debug.apk           # 可安装包
 ├─ gradle/ gradlew gradlew.bat              # Gradle Wrapper 9.6.0
 ├─ build.gradle.kts settings.gradle.kts gradle.properties .gitignore
 └─ README.md CHANGELOG.md
@@ -144,7 +145,7 @@ matrixliaot/
 - **部署侧要求**：Matrix 服务器需允许/能访问支持 Matrix 网关的推送服务器（如 ntfy `https://ntfy.sh` 或自建 ntfy，`GET .../_matrix/push/v1/notify` 返回 `{"unifiedpush":{"gateway":"matrix"}}`）；建议服务端开启内容（`include_content`）以获得最快的推送直出通知，否则由随后的同步补发。分发器（ntfy App）自身会有一条低优先级常驻通知，且需允许其后台运行；未证实与长亭真实服务器的联调（本地 mock 已验证全链路）。
 - 无静音分组、通知栏快捷回复 / 标记已读。
 - **历史记录范围**：聊天页先显示最近 300 条本机事件，向上滚动可继续读取更早的本机记录。首轮同步请求 40 条。读完本机记录后可点「加载更早的消息」，也可在「聊天信息」点「加载全部」，通过 `/messages` 分页保存当前会话的可访问历史。离开页面会暂停，下次从已保存的进度继续。历史范围受服务器保留策略和权限限制。清理图片或头像缓存不会删除消息；退出登录会清除本机记录，退出群聊会移除该群的本机记录。
-- **消息类型**：文字、表情、图片可发；视频/语音/文件/位置只展示卡片，不支持发送、下载与播放；回复引用、线程无 UI。
+- **消息类型**：文字、表情、图片可发；视频/语音/文件/位置只展示卡片，不支持发送、下载与播放；支持引用回复，暂不支持线程折叠。
 - **凭据存储**：token 存 SharedPreferences 明文；`usesCleartextTraffic=true`（为兼容自建 `http://` 服务器）。
 - 无多账号、无消息搜索、无 release 签名配置。
 

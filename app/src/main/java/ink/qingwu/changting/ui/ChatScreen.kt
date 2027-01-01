@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import ink.qingwu.changting.data.Quote
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,6 +120,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
     val session by repo.session.collectAsStateWithLifecycle()
 
     val room = rooms.firstOrNull { it.roomId == roomId }
+    val revision by repo.messageRevision.collectAsStateWithLifecycle()
     val recent = messagesMap[roomId].orEmpty()
     var historyLimit by rememberSaveable(roomId) { mutableIntStateOf(300) }
     var history by remember(roomId) { mutableStateOf<List<Message>>(emptyList()) }
@@ -125,7 +129,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
     var more by remember(roomId) { mutableStateOf(true) }
     var historyError by remember(roomId) { mutableStateOf<String?>(null) }
     var loadingHistory by remember(roomId) { mutableStateOf(false) }
-    LaunchedEffect(roomId, recent, historyLimit) {
+    LaunchedEffect(roomId, recent, historyLimit, revision) {
         more = repo.hasOlderMessages(roomId)
         if (recent.size < 300) {
             history = emptyList()
@@ -143,6 +147,7 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         val overlap = history.indexOfFirst { it.eventId == recent.firstOrNull()?.eventId }
         if (overlap > 0 && recent.size >= 300) (history.take(overlap) + recent).takeLast(historyLimit) else recent
     }
+    val byId = remember(msgs) { msgs.associateBy { it.eventId } }
     val selfId = session?.userId ?: ""
     val typingUsers = (typingMap[roomId] ?: emptyList()).filter { it != selfId }
     val isGroup = room?.isDirect == false
@@ -169,8 +174,14 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
     var panel by rememberSaveable(roomId) { mutableIntStateOf(0) } // 0 无 / 1 表情 / 2 更多
     var previewUrl by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
+    var reply by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    val inputFocus = remember { FocusRequester() }
+    var pending by remember(roomId) { mutableStateOf<Pair<Message, String>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) repo.sendImage(roomId, uri)
+        if (uri != null) {
+            repo.sendImage(roomId, uri, reply)
+            reply = null
+        }
     }
 
     // 退到后台（或跳去别的页面）就不算「正在看这个会话」：新消息要正常弹通知、保留未读
@@ -271,6 +282,14 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                                 showName = !mine && isGroup,
                                 avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
                                 reactions = reactions[m.eventId],
+                                quote = quoteFor(roomId, m.relatesTo, byId[m.relatesTo], m.fallback, revision, m.eventId),
+                                onAction = { action ->
+                                    if (action == "引用回复") {
+                                        reply = m.eventId
+                                        panel = 0
+                                        inputFocus.requestFocus()
+                                    } else pending = m to action
+                                },
                                 onRetry = { repo.retryMessage(roomId, m.eventId) },
                                 onImageClick = { previewUrl = it }
                             )
@@ -326,7 +345,12 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                 })
             }
 
+            reply?.let { id ->
+                val target = quoteFor(roomId, id, byId[id], null, revision)
+                ReplyBar(target ?: Quote("回复", "正在读取原消息…")) { reply = null }
+            }
             InputBar(
+                inputFocus = inputFocus,
                 draft = draft,
                 onDraft = { v ->
                     draft = v
@@ -341,7 +365,8 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
                 onSend = {
                     val text = draft.trim()
                     if (text.isNotEmpty()) {
-                        repo.sendText(roomId, text)
+                        repo.sendText(roomId, text, reply)
+                        reply = null
                         draft = ""
                     }
                 }
@@ -349,6 +374,12 @@ fun ChatScreen(roomId: String, onBack: () -> Unit, onOpenInfo: (String) -> Unit)
         }
     }
 
+    pending?.let { (message, action) ->
+        MessageActionDialog(message, action) {
+            if (it && action in setOf("撤回", "删除") && reply == message.eventId) reply = null
+            pending = null
+        }
+    }
     val pv = previewUrl
     if (pv != null) {
         ImagePreviewDialog(pv) { previewUrl = null }
@@ -376,6 +407,8 @@ private fun MessageRow(
     showName: Boolean,
     avatarUrl: String?,
     reactions: List<Pair<String, Int>>?,
+    quote: Quote?,
+    onAction: (String) -> Unit,
     onRetry: () -> Unit,
     onImageClick: (String) -> Unit
 ) {
@@ -416,16 +449,9 @@ private fun MessageRow(
                     }
                     Spacer(Modifier.width(6.dp))
                 }
-                when (m.kind) {
-                    "image" -> ImageBubble(m, onImageClick)
-                    "encrypted" -> Bubble("🔒 加密消息（当前版本暂不支持解密）", mine, WeColors.TextSecondary)
-                    "file", "video", "audio" -> Bubble(fileCardText(m), mine)
-                    "emote" -> Bubble("${if (mine) "我" else m.senderName} ${m.body}", mine)
-                    "notice" -> Bubble(m.body.ifBlank { "[空消息]" }, mine)
-                    "unsupported" -> Bubble(m.body.ifBlank { "[不支持的消息类型]" }, mine)
-                    else -> Bubble(m.body.ifBlank { "[空消息]" }, mine)
-                }
+                MessageBubble(m, mine, quote, onAction, onImageClick)
             }
+            if (m.edited) Text("已编辑", color = WeColors.TextHint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
             if (!reactions.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -447,19 +473,7 @@ private fun MessageRow(
     }
 }
 
-@Composable
-private fun Bubble(text: String, mine: Boolean, textColor: Color = WeColors.TextPrimary) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (mine) WeColors.BubbleMine else WeColors.BubbleOther)
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-    ) {
-        Text(text = text, fontSize = 16.sp, lineHeight = 22.sp, color = textColor)
-    }
-}
-
-private fun fileCardText(m: Message): String {
+internal fun fileCardText(m: Message): String {
     val size = TimeFormat.fileSize(m.size)
     val name = m.filename ?: m.body
     return when (m.kind) {
@@ -470,7 +484,7 @@ private fun fileCardText(m: Message): String {
 }
 
 @Composable
-private fun ImageBubble(m: Message, onClick: (String) -> Unit) {
+internal fun ImageBubble(m: Message) {
     val url = m.mediaUrl
     if (url.isNullOrBlank()) {
         Text("图片不可用", color = WeColors.TextSecondary, fontSize = 14.sp)
@@ -480,7 +494,7 @@ private fun ImageBubble(m: Message, onClick: (String) -> Unit) {
     val wDp = 168.dp
     val hDp = (168f / ratio).dp
     Box(
-        Modifier.size(wDp, hDp).clip(RoundedCornerShape(6.dp)).background(WeColors.Divider).clickable(onClickLabel = "查看大图") { onClick(url) },
+        Modifier.size(wDp, hDp).clip(RoundedCornerShape(6.dp)).background(WeColors.Divider),
         contentAlignment = Alignment.Center
     ) {
         MatrixImage(
@@ -495,6 +509,7 @@ private fun ImageBubble(m: Message, onClick: (String) -> Unit) {
 
 @Composable
 private fun InputBar(
+    inputFocus: FocusRequester,
     draft: String,
     onDraft: (String) -> Unit,
     panel: Int,
@@ -525,6 +540,7 @@ private fun InputBar(
                 onValueChange = onDraft,
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(inputFocus)
                     .onFocusChanged { if (it.isFocused) onFocus() }
                     .heightIn(min = 48.dp, max = 110.dp)
                     .clip(RoundedCornerShape(5.dp))

@@ -139,6 +139,12 @@ def build_initial_sync():
            {"msgtype": "m.text", "body": "晚点我发一下新的表情包。"}, now - 40 * minute),
         ev("$lobby_react1", "m.reaction", f"@lin:{SERVER}",
            {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$lobby_m5", "key": "👍"}}, now - 35 * minute),
+        ev("$quote_text", "m.room.message", SELF,
+           {"msgtype": "m.text", "body": f"> <@qingwu:{SERVER}> 晚点我发一下新的表情包。\n\n好，等你发来。",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$lobby_m5"}}}, now - 34 * minute),
+        ev("$quote_photo", "m.room.message", f"@qingwu:{SERVER}",
+           {"msgtype": "m.text", "body": f"> <@lin:{SERVER}> sent an image.\n\n这张图片的颜色不错。",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$lobby_m4"}}}, now - 33 * minute),
     ]
 
     # Optional older timeline for verifying local paging across the 300-event boundary.
@@ -362,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1.2)
                 with LOCK:
                     EVENT_COUNTER[0] += 1
-                    evt = ev(f"$live_{EVENT_COUNTER[0]}", "m.room.message", f"@lin:{SERVER}",
+                    evt = ev("$live_s2", "m.room.message", f"@lin:{SERVER}",
                              {"msgtype": "m.text", "body": "在线吗？刚发的那张图看到了吗？"}, int(time.time() * 1000))
                 return self._json(200, {
                     "next_batch": "s3",
@@ -401,6 +407,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"next_batch": nb, "rooms": {"join": rooms}})
             return self._json(200, {"next_batch": since})
 
+        if "/rooms/" in path and ("/event/" in path or "/redact/" in path):
+            if not self._authed():
+                return
+            room_id, op, rest = path.split("/rooms/", 1)[1].split("/", 2)
+            target = rest.split("/")[0]
+            room = INITIAL["rooms"]["join"].get(room_id)
+            events = room["timeline"]["events"] if room else []
+            original = next((e for e in events if e["event_id"] == target), None)
+            if not original:
+                return self._err(404, "M_NOT_FOUND", "Unknown message")
+            if op == "event" and method == "GET":
+                return self._json(200, dict(original, room_id=room_id))
+            if op == "redact" and method == "PUT":
+                self._body()
+                if original["sender"] != SELF:
+                    return self._err(403, "M_FORBIDDEN", "Cannot redact this event")
+                with LOCK:
+                    eid = f"$redact_{time.time_ns()}"
+                    redaction = ev(eid, "m.room.redaction", SELF, {"redacts": target}, int(time.time() * 1000))
+                    redaction["redacts"] = target
+                    original["content"] = {}
+                    original.setdefault("unsigned", {})["redacted_because"] = redaction
+                    events.append(redaction)
+                return self._json(200, {"event_id": eid})
+
         # ---------- 发送消息
         if "/send/m.room.message/" in path and method == "PUT":
             if not self._authed():
@@ -415,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                 msg = ev(eid, "m.room.message", SELF, body, int(time.time() * 1000), unsigned={"transaction_id": txn})
                 if room_id in INITIAL["rooms"]["join"]:
                     INITIAL["rooms"]["join"][room_id]["timeline"]["events"].append(msg)
-            sys.stderr.write(f"[mock] sent room={room_id} txn={txn} body={body.get('body')!r}\n")
+            sys.stderr.write(f"[mock] sent room={room_id} type={body.get('msgtype')} relation={body.get('m.relates_to')}\n")
             return self._json(200, {"event_id": eid})
 
         # ---------- 已读 / 输入中

@@ -108,7 +108,8 @@ data class Message(
     val edited: Boolean = false,
     val redacted: Boolean = false,
     val status: String = "sent", // sent / sending / uploading / failed
-    val txnId: String? = null
+    val txnId: String? = null,
+    val fallback: Quote? = null
 )
 
 data class Member(

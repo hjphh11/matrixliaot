@@ -43,6 +43,21 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(first, self.api("sync?since=s3"))
         self.assertNotIn("rooms", self.api("sync?since=" + first["next_batch"]))
 
+    def test_replies_edits_and_redactions(self):
+        base = f"rooms/!lobby:{mock.SERVER}/"
+        def send(txn, content):
+            return self.api(base + "send/m.room.message/" + txn, content, method="PUT")["event_id"]
+        for i, target in enumerate(["$lobby_m4", "$lobby_m5"]):
+            body = {"msgtype": "m.text", "body": "好", "m.relates_to": {"m.in_reply_to": {"event_id": target}}}
+            eid = send("reply" + str(i), body)
+            self.assertEqual(self.api(base + "event/" + eid)["content"], body)
+        edit = {"msgtype": "m.text", "body": "* 好的", "m.new_content": {"msgtype": "m.text", "body": "好的"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": eid}}
+        self.assertEqual(self.api(base + "event/" + send("edit", edit))["content"], edit)
+        self.api(base + "redact/$lobby_m4/x", {}, method="PUT", expected=403)
+        self.api(base + "redact/" + eid + "/y", {}, method="PUT")
+        self.assertEqual(self.api(base + "event/" + eid)["content"], {})
+
     def test_group_invites(self):
         users = ["@lin:example.org", "@yu:example.org"]
         rid = self.api("createRoom", {"name": "夜话", "invite": users, "is_direct": False})["room_id"]
