@@ -1,25 +1,25 @@
 {
-  "versionCode": 27,
-  "versionName": "1.20.1",
-  "notes": "修复聊天背景页圆角和底栏遮挡，支持单独设置纯白背景，精简页面提示文字。",
+  "versionCode": 28,
+  "versionName": "1.21.0",
+  "notes": "新增「发现」双列图文阅读，支持 RSS 和 Atom 多源订阅、下拉刷新及 Mochi 应用内阅读。默认不订阅任何博客。",
   "variants": {
     "arm64-v8a": {
-      "size": 13779173,
-      "sha256": "fbfe7ba8a087c7b455a24a53a2bcf455f5bd236b94e3bd42221c4e93dc85e429"
-    },
-    "x86": {
-      "size": 14312839,
-      "sha256": "4bc1ae874946a6ed066e56d9ba766b56c0c0267c6b20ca44fb67645e7d4c3f97"
-    },
-    "armeabi-v7a": {
-      "size": 13607955,
-      "sha256": "2b4f6fb5c047734d0e74a094fcce17729bd783247b9ad7e5f8cb3160e232495b"
+      "size": 13876317,
+      "sha256": "4732cc2d93d008f9e94c5b5014565dd43f03e45bec49f345263789298a59172b"
     },
     "x86_64": {
-      "size": 14078544,
-      "sha256": "e2c2278d4b67626b1b5d063e190e58e112cbd8cee238177fd18b6f7fe8f16bcb"
+      "size": 14175688,
+      "sha256": "b4400a50724c64d01cce91ebfb003b616e83294eac2b5782e46c748227ec05d7"
+    },
+    "armeabi-v7a": {
+      "size": 13705099,
+      "sha256": "bddecc7af8945c339b873984c1f9b59576ffe45dcf608baf70e8cf3737014bc6"
+    },
+    "x86": {
+      "size": 14409983,
+      "sha256": "fada5e588210fb473893eaf334810ce8b80de941d506182e335fd531286243a7"
     }
   },
-  "size": 32775945,
-  "sha256": "878308aae9461ae376e1ced8c9a1f0605d7a17650fef53bcc11bd23f6630c85a"
+  "size": 32873089,
+  "sha256": "942d4940d7fa6a405668c69c1aabb4f0343a1745b68629c5b052122219c63c4e"
 }

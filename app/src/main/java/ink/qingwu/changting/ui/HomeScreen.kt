@@ -8,6 +8,8 @@ import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.basic.MochiTabBar
 import ui.feice.mochi.basic.MochiTabItem
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.outlined.Explore
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -117,6 +119,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         }
     }
 
+    val reading = remember { ReadingState(context) }
     val tabState = rememberSaveableStateHolder()
     val backdrop = if (useMochi) rememberMochiBackdrop() else null
     Scaffold(
@@ -124,7 +127,8 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            Box(Modifier.padding(top = if (mochi) 12.dp else 0.dp, bottom = 12.dp)) {
+            val gap = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 650) 4.dp else 12.dp
+            Box(Modifier.padding(top = if (mochi) gap else 0.dp, bottom = gap)) {
                 WeBottomBar(backdrop, selected = tab, unread = unread, onSelect = { tab = it })
             }
         }
@@ -134,6 +138,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                 when (tab) {
                     0 -> ChatsTab(onOpenRoom, onAction, padding)
                     1 -> ContactsTab(onOpenRoom, onAction, padding)
+                    2 -> ReadingTab(padding, reading)
                     else -> MeTab(padding)
                 }
             }
@@ -152,6 +157,7 @@ private fun WeBottomBar(backdrop: MochiBackdrop?, selected: Int, unread: Int, on
         persistentListOf(
             MochiTabItem("消息", Icons.Outlined.ChatBubbleOutline, Icons.Filled.ChatBubble, unreadLabel(unread)),
             MochiTabItem("通讯录", Icons.Outlined.People, Icons.Filled.People),
+            MochiTabItem("发现", Icons.Outlined.Explore, Icons.Filled.Explore),
             MochiTabItem("我", Icons.Outlined.Person, Icons.Filled.Person)
         )
     }

@@ -30,6 +30,7 @@ internal fun OriginalBottomBar(selected: Int, unread: Int, onSelect: (Int) -> Un
     val items = listOf(
         TabItem("消息", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline),
         TabItem("通讯录", Icons.Filled.People, Icons.Outlined.People),
+        TabItem("发现", Icons.Filled.Explore, Icons.Outlined.Explore),
         TabItem("我", Icons.Filled.Person, Icons.Outlined.Person)
     )
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding().padding(bottom = 10.dp)) {
@@ -49,7 +50,7 @@ internal fun OriginalBottomBar(selected: Int, unread: Int, onSelect: (Int) -> Un
                         Icon(
                             imageVector = if (sel) item.filled else item.outlined,
                             contentDescription = null,
-                            tint = if (sel) WeColors.Action else Color(0xFF565656),
+                            tint = if (sel) WeColors.Action else WeColors.TextSecondary,
                             modifier = Modifier.size(26.dp)
                         )
                         if (index == 0 && unread > 0) {
