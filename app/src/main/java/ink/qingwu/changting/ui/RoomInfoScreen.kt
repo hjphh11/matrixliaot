@@ -5,7 +5,14 @@ import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListLeadingStyle
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -171,19 +178,16 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         }
         if (searchMembers) SearchField(query, "搜索成员昵称或 Matrix ID") { query = it }
         leaveError?.let { Banner(it, WeColors.ErrorBg, WeColors.ErrorText) }
-        val available = LocalConfiguration.current.screenWidthDp - 48
-        val columns = (available / (76 * LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(2, 6)
+        val available = LocalConfiguration.current.screenWidthDp - if (useMochi) 48 else 16
+        val columns = (available / 54).coerceIn(2, 5)
+        val tile = (available / columns - 12).coerceIn(42, 56).dp
+        val showInvite = !allMembers && isGroup && room?.membership == "join" &&
+            rights?.canInvite(self) == true && (!loading || visible.isNotEmpty())
         val mochi = useMochi
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding().imePadding(), contentPadding = PaddingValues(vertical = 12.dp),
             state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
             if (accessError != null) item {
                 AppTextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
-            }
-            if (isGroup && room?.membership == "join" && rights != null) item {
-                val allowed = rights?.canInvite(self) == true
-                AppTextButton({ inviting = true }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (allowed) "＋  邀请成员" else "仅有邀请权限的成员可邀请")
-                }
             }
             if (loading && members.isEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { AppSpinner() }
@@ -205,26 +209,48 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 }
                 return@LazyColumn
             }
-            items(visible.chunked(columns)) { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = if (useMochi) 16.dp else 0.dp)
-                    .then(if (mochi && row.first() == visible.first())
-                        Modifier.clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(WeColors.ListBg).padding(top = 8.dp)
+            val cellCount = visible.size + if (showInvite) 1 else 0
+            items((cellCount + columns - 1) / columns) { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (mochi) 16.dp else 0.dp)
+                    .then(if (mochi && row == 0)
+                        Modifier.clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     else Modifier)
-                    .background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
-                    row.forEach { m ->
-                        val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
-                        Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            WeAvatar(if (m.userId == self) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl, name, 46.dp)
-                            Spacer(Modifier.height(4.dp))
-                            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                                color = WeColors.TextPrimary, textAlign = TextAlign.Center)
-                            rights?.role(m.userId)?.takeUnless { it == "成员" }?.let {
-                                Text(it, color = WeColors.Action, fontSize = 11.sp)
+                    .background(WeColors.ListBg).padding(horizontal = 8.dp)
+                    .padding(top = if (row == 0) 16.dp else 8.dp, bottom = 8.dp)) {
+                    repeat(columns) { column ->
+                        val index = row * columns + column
+                        val m = visible.getOrNull(index)
+                        when {
+                            m != null -> {
+                                val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
+                                Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    WeAvatar(if (m.userId == self) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl,
+                                        name, tile, corner = 10.dp, square = true)
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                                        color = WeColors.TextSecondary, textAlign = TextAlign.Center)
+                                    if (allMembers) rights?.role(m.userId)?.takeUnless { it == "成员" }?.let {
+                                        Text(it, color = WeColors.Action, fontSize = 11.sp)
+                                    }
+                                }
                             }
+                            index == visible.size && showInvite -> Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                val color = WeColors.TextSecondary
+                                Canvas(Modifier.size(tile).clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Button, onClickLabel = "邀请成员") { inviting = true }) {
+                                    val stroke = 1.4.dp.toPx()
+                                    val half = size.width * .20f
+                                    drawRoundRect(color, Offset(stroke / 2, stroke / 2),
+                                        Size(size.width - stroke, size.height - stroke), CornerRadius(10.dp.toPx()),
+                                        style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
+                                    for (delta in listOf(Offset(half, 0f), Offset(0f, half)))
+                                        drawLine(color, center - delta, center + delta, 2.dp.toPx(), StrokeCap.Round)
+                                }
+                            }
+                            else -> Spacer(Modifier.weight(1f))
                         }
                     }
-                    if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
                 }
             }
             if (allMembers) return@LazyColumn

@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,14 +97,6 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
             if (rooms.isEmpty()) item {
                 EmptyState(if (query.isBlank()) "还没有聊天" else "未找到会话", null, Modifier.fillParentMaxHeight())
             }
-            val pins = rooms.count { it.pinned }
-            if (pins > 0) item("pin-header") {
-                Row(Modifier.fillMaxWidth().background(WeColors.Action.copy(.09f)).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PushPin, null, Modifier.size(15.dp), tint = WeColors.Action)
-                    Text("  置顶聊天 · $pins", fontSize = 13.sp, color = WeColors.Action)
-                }
-            }
             items(rooms, key = { it.roomId }) { room ->
                 if (room.membership == "invite") {
                     InviteRow(
@@ -134,8 +128,17 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
 @Composable
 private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit) {
     var expanded by remember(room.roomId) { mutableStateOf(false) }
+    val pinColor = if (useMochi) {
+        if (LocalDark.current) Color(0xFF76B9FF) else Color(0xFF1962AF)
+    } else WeColors.Action
+    val background = when {
+        expanded -> WeColors.InputBg
+        room.pinned -> WeColors.Action.copy(alpha = if (LocalDark.current) .16f else .075f)
+            .compositeOver(WeColors.ListBg)
+        else -> WeColors.ListBg
+    }
     Box {
-        if (useMochi) {
+        if (useMochi && !room.pinned) {
             MochiListRow(
                 title = room.name.ifBlank { "聊天" },
                 subtitle = (if (room.mentioned) "[有人@我] " else "") + room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" },
@@ -145,18 +148,17 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
                         Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1)
                         Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterEnd) {
                             if (room.unread > 0) UnreadBadge(room.unread) else if (room.highlight > 0) RedDot()
-                            else if (room.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(15.dp), tint = WeColors.Action)
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
-                    .background(if (expanded) WeColors.InputBg else if (room.pinned) WeColors.Action.copy(.065f) else WeColors.ListBg)
+                    .background(background)
                     .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
             )
         } else Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (expanded) WeColors.InputBg else if (room.pinned) WeColors.Action.copy(.065f) else WeColors.ListBg)
+                .background(background)
                 .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -165,24 +167,30 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = room.name.ifBlank { "聊天" },
-                        fontSize = 16.sp,
-                        color = WeColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    if (room.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(15.dp), tint = WeColors.Action)
-                    Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = room.name.ifBlank { "聊天" },
+                            fontSize = if (useMochi) 17.sp else 16.sp,
+                            fontWeight = if (room.pinned) FontWeight.SemiBold else FontWeight.Normal,
+                            color = WeColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (room.pinned) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(16.dp).rotate(30f), tint = pinColor)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1)
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val preview = (if (room.mentioned) "[有人@我] " else "") + room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" }
                     Text(
                         text = preview,
-                        fontSize = 13.sp,
+                        fontSize = if (room.pinned) 14.sp else 13.sp,
                         color = WeColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

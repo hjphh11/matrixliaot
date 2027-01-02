@@ -147,10 +147,11 @@ fun WeAvatar(
     name: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    corner: Dp = 6.dp
+    corner: Dp = 6.dp,
+    square: Boolean = false
 ) {
     val state = rememberMedia(url, 160, MediaKind.AVATAR)
-    if (useMochi) {
+    if (useMochi && !square) {
         val bitmap = state.bitmap
         if (bitmap == null) {
             val label = name.trim().ifBlank { "聊" }

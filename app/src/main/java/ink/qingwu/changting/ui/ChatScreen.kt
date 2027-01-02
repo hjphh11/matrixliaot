@@ -37,7 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.lifecycle.compose.currentStateAsState
 import ink.qingwu.changting.data.canForward
 import kotlinx.coroutines.flow.first
@@ -566,12 +566,13 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     }
                 }
 
-                if (unread > 0 && positioned) {
+                if (unread > 0 && positioned && listState.canScrollBackward) {
                     Row(Modifier.align(Alignment.TopEnd).padding(top = 12.dp)
                         .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
                         .background(WeColors.ListBg).clickable { historyScope.launch { listState.animateScrollToItem(0) } }
                         .padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.KeyboardDoubleArrowDown, null, Modifier.size(20.dp), tint = WeColors.Action)
+                        Icon(Icons.Outlined.ArrowDownward, "跳到最新消息", Modifier.size(20.dp), tint = WeColors.Action)
+                        Spacer(Modifier.width(5.dp))
                         Text("$unread 条新消息", color = WeColors.Action, fontSize = 15.sp)
                     }
                 }
