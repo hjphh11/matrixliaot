@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "ink.qingwu.changting.data.CryptoTestRunner"
-        versionCode = 25
-        versionName = "1.19.1"
+        versionCode = 26
+        versionName = "1.20.0"
     }
 
     if (providers.gradleProperty("testRelease").isPresent) testBuildType = "release"

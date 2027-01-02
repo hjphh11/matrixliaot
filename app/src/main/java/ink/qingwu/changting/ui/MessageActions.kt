@@ -140,10 +140,12 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
         }
     }
     val photo = m.kind in setOf("image", "sticker")
-    val caption = photo && m.filename != null && m.body != m.filename
+    val movie = m.kind == "video" || (m.kind == "file" && (m.mime?.startsWith("video/") == true ||
+        (m.filename ?: m.body).substringAfterLast('.', "").lowercase() in setOf("mp4", "webm", "mov", "mkv", "m4v", "3gp")))
+    val caption = m.kind == "image" && m.filename != null && m.body != m.filename
     val anchor = remember(m.eventId) { mutableStateOf(Rect.Zero) }
     val hold = { if (!selecting) menu = true }
-    val framed = !photo || caption
+    val framed = (!photo || caption) && !movie && m.kind != "file"
     var video by remember(m.eventId) { mutableStateOf(false) }
     if (video) VideoPreview(m, { action("保存文件") }, { video = false })
     var detail by remember { mutableStateOf(false) }
@@ -151,6 +153,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
     val play = if (m.kind == "audio") rememberVoicePlayer { playing = it } else null
     if (detail) BundleDialog(m, image) { detail = false }
     Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        val fileTap = remember(m.eventId) { mutableStateOf<() -> Unit>({ action("保存文件") }) }
         val gestures = Modifier
             .onGloballyPositioned { anchor.value = it.boundsInWindow() }
             .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
@@ -160,8 +163,8 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                         selecting -> action("多选")
                         m.kind == "encrypted" -> recovering = true
                         photo -> m.mediaUrl?.let(image)
-                        m.kind == "video" -> video = true
-                        m.kind == "file" -> action("保存文件")
+                        movie -> video = true
+                        m.kind == "file" -> fileTap.value.invoke()
                         m.bundle != null -> detail = true
                         m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
                     }
@@ -169,7 +172,9 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
         BubbleFrame(mine, framed, gestures) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (photo) ImageBubble(m)
-                if (m.kind == "audio") AudioBubble(m, mine, playing)
+                if (movie) VideoTile(m)
+                else if (m.kind == "file") FileTile(m, fileTap)
+                else if (m.kind == "audio") AudioBubble(m, mine, playing)
                 else if (m.bundle != null) {
                     Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
                     Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -180,20 +185,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                         "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
                         else -> m.body.ifBlank { "[空消息]" }
                     }
-                    if (m.kind == "video" || m.kind == "file") {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val movie = m.kind == "video"
-                            Icon(if (movie) Icons.Outlined.PlayCircle else Icons.Outlined.InsertDriveFile,
-                                if (movie) "播放视频" else "保存文件", Modifier.size(36.dp))
-                            Column(Modifier.weight(1f, fill = false)) {
-                                Text(m.filename ?: m.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    fontSize = 16.sp, lineHeight = 21.sp)
-                                val size = TimeFormat.fileSize(m.size)
-                                Text(listOf(if (movie) "视频" else "文件", size).filter { it.isNotBlank() }.joinToString(" · "),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 18.sp)
-                            }
-                        }
-                    } else if (m.kind in setOf("text", "notice", "emote") || caption) {
+                    if (m.kind in setOf("text", "notice", "emote") || caption) {
                         RichMessage(text, m.html, m.roomId,
                             linkColor = if (mine && useMochi) LocalContentColor.current else Color.Unspecified)
                     } else Text(text, fontSize = 16.sp, lineHeight = 22.sp)
@@ -216,7 +208,8 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
             val options = buildList {
                 if (sent && !m.redacted && m.kind != "encrypted" && (m.canForward() || m.mediaUrl != null)) {
                     add("收藏" to Icons.Outlined.StarOutline)
-                    if (m.kind == "video") add("保存视频" to Icons.Outlined.Download)
+                    if (movie) add("保存视频" to Icons.Outlined.Download)
+                    else if (m.kind == "file") add("保存文件" to Icons.Outlined.Download)
                     if (photo) add("添加表情" to Icons.Outlined.Mood)
                 }
                 if (m.canForward()) add("转发" to Icons.AutoMirrored.Outlined.Forward)
@@ -480,7 +473,9 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
 
 @Composable
 private fun BubbleFrame(mine: Boolean, framed: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
-    if (useMochi) {
+    if (!framed) {
+        Box(Modifier.clip(RoundedCornerShape(14.dp)).then(modifier)) { content() }
+    } else if (useMochi) {
         val colors = MochiMessageBubbleDefaults.colors(mine)
         MochiMessageBubble(
             outgoing = mine, colors = colors,

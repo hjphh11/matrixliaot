@@ -282,7 +282,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 }
                 SectionGap()
                 SettingsGroup {
-                    BackgroundRow(roomId)
+                    BackgroundRow(roomId, isGroup)
                     DetailRow("查找聊天记录", "") { searchHistory = true }
                     if (room != null) {
                         if (useMochi) MochiListRow("置顶聊天",

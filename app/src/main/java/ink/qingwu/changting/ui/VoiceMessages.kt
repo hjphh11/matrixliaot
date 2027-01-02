@@ -87,7 +87,7 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
         tip(if (it) "请再次按住说话" else "请允许使用麦克风")
     }
     val typing by rememberUpdatedState(tapToType)
-    Box(modifier.height(44.dp).background(if (recording) WeColors.Action else WeColors.ListBg,
+    Box(modifier.height(44.dp).background(if (recording) WeColors.Action else androidx.compose.ui.graphics.Color.Transparent,
         RoundedCornerShape(if (typing != null) 14.dp else if (useMochi) 24.dp else 7.dp)).pointerInput(resumed, transcribing) {
         if (!resumed || transcribing) return@pointerInput
         awaitEachGesture {

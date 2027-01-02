@@ -37,6 +37,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -202,7 +204,9 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
     var locating by remember(entry) { mutableStateOf(false) }
     var retry by remember(entry) { mutableStateOf(false) }
     val dragged by listState.interactionSource.collectIsDraggedAsState()
-    var draft by rememberSaveable(roomId) { mutableStateOf("") }
+    var editor by rememberSaveable(roomId, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val draft = editor.text
+    fun replaceDraft(value: String) { editor = TextFieldValue(value, TextRange(value.length)) }
     var panel by rememberSaveable(roomId) { mutableIntStateOf(0) } // 0 无 / 1 表情 / 2 更多
     var previewUrl by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
@@ -485,7 +489,7 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                     reverseLayout = true,
                     verticalArrangement = Arrangement.Top,
                     state = listState,
-                    modifier = Modifier.fillMaxSize().then(chatBackground(roomId)).pointerInput(roomId) {
+                    modifier = Modifier.fillMaxSize().then(chatBackground(roomId, isGroup)).pointerInput(roomId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             focus.clearFocus()
@@ -537,7 +541,10 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                                             search = true
                                         } else if (action == "提及") {
                                             val label = "@" + m.senderName.ifBlank { m.sender.substringAfter('@').substringBefore(':') }
-                                            draft += (if (draft.isNotEmpty() && !draft.last().isWhitespace()) " " else "") + label + " "
+                                            val before = draft.take(editor.selection.min)
+                                            val after = draft.drop(editor.selection.max).trimStart(' ')
+                                            val prefix = before + (if (before.isNotEmpty() && !before.last().isWhitespace()) " " else "") + label + " "
+                                            editor = TextFieldValue(prefix + after, TextRange(prefix.length))
                                             mentions = ArrayList(mentions + listOf(label, m.sender))
                                             panel = 0
                                             voice = false
@@ -689,7 +696,7 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                             val name = member.displayName.ifBlank { member.userId.removePrefix("@") }
                             DetailRow(name, member.userId) {
                                 val label = if (matches.count { it.displayName == name } > 1) member.userId else "@$name"
-                                draft = draft.dropLast(token.length) + label + " "
+                                replaceDraft(draft.dropLast(token.length) + label + " ")
                                 mentions = ArrayList(mentions + listOf(label, member.userId))
                             }
                         }
@@ -698,7 +705,7 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                 InputBar(
                     inputFocus = inputFocus,
                     voice = voice,
-                    transcript = { draft += it; voice = false },
+                    transcript = { replaceDraft(draft + it); voice = false },
                     onVoice = { bytes, duration -> repo.sendVoice(roomId, bytes, duration, reply); reply = null },
                     toggleVoice = {
                         voice = !voice
@@ -706,9 +713,10 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                         if (voice) focus.clearFocus()
                         else historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
                     },
-                    draft = draft,
-                    onDraft = { v ->
-                        draft = v
+                    editor = editor,
+                    onDraft = { value ->
+                        editor = value
+                        val v = value.text
                         if (mentions.isNotEmpty()) mentions = ArrayList(mentions.chunked(2).filter { it[0] in v }.flatten())
                         if (v.isNotEmpty()) repo.notifyTyping(roomId)
                     },
@@ -730,7 +738,7 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                             repo.sendText(roomId, text, reply, ids)
                             mentions = arrayListOf()
                             reply = null
-                            draft = ""
+                            replaceDraft("")
                         }
                     }
                 )
@@ -742,11 +750,11 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                             SizeTransform(clip = true) { _, _ -> tween(220) }
                     }, label = "聊天面板") { tray ->
                         when (tray) {
-                            1 -> EmojiPanel(::sendItem, { draft += it }, {
+                            1 -> EmojiPanel(::sendItem, { replaceDraft(draft + it) }, {
                                 if (draft.isNotEmpty()) {
                                     val iterator = android.icu.text.BreakIterator.getCharacterInstance()
                                     iterator.setText(draft)
-                                    draft = draft.take(iterator.preceding(draft.length).coerceAtLeast(0))
+                                    replaceDraft(draft.take(iterator.preceding(draft.length).coerceAtLeast(0)))
                                 }
                             })
                             2 -> PlusPanel(
@@ -939,8 +947,8 @@ private fun InputBar(
     toggleVoice: () -> Unit,
     transcript: (String) -> Unit,
     onVoice: (ByteArray, Long) -> Unit,
-    draft: String,
-    onDraft: (String) -> Unit,
+    editor: TextFieldValue,
+    onDraft: (TextFieldValue) -> Unit,
     panel: Int,
     onTogglePanel: (Int) -> Unit,
     onFocus: () -> Unit,
@@ -957,18 +965,20 @@ private fun InputBar(
                 Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
-            if (voice) VoiceButton(Modifier.weight(1f), transcript, onVoice)
-            else Box(Modifier.weight(1f)) {
+            val draft = editor.text
+            val field = Modifier.weight(1f).padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (LocalDark.current) Color(0xFF303136) else Color(0xFFF0F2F5))
+                .border(1.dp, WeColors.TextPrimary.copy(alpha = .22f), RoundedCornerShape(14.dp))
+            if (voice) VoiceButton(field, transcript, onVoice)
+            else Box(field) {
                 BasicTextField(
-                    value = draft,
+                    value = editor,
                     onValueChange = onDraft,
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(inputFocus)
                         .onFocusChanged { focused = it.isFocused; if (focused) onFocus() }
                         .heightIn(min = 44.dp, max = 110.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(WeColors.ListBg)
                         .padding(horizontal = 10.dp, vertical = 12.dp),
                     textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary, lineHeight = 21.sp),
                     cursorBrush = SolidColor(WeColors.Green),
@@ -1089,7 +1099,18 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
         val visibleCategory = category.coerceAtMost(3 + maxOf(1, packs.size))
         key(visibleCategory, search, query) {
             val cell = (44f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
-            if (visibleCategory >= 4 && !search) StickerPanel(send, packs.getOrNull(visibleCategory - 4).orEmpty(), height)
+            if (visibleCategory == 1 && !search) Column(Modifier.height(height)) {
+                if (favorites.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    favorites.forEach { emoji ->
+                        Box(Modifier.size(cell).combinedClickable(onClick = { onPick(emoji) }, onLongClick = {
+                            favorites = favorites - emoji
+                            prefs.edit().putString("favorites", favorites.joinToString(" ")).apply()
+                        }), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 25.sp) }
+                    }
+                }
+                StickerPanel(send, stickers, if (favorites.isEmpty()) height else (height - cell).coerceAtLeast(1.dp))
+            }
+            else if (visibleCategory >= 4 && !search) StickerPanel(send, packs.getOrNull(visibleCategory - 4).orEmpty(), height)
             else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(height),
                 contentPadding = PaddingValues(horizontal = 8.dp)) {
                 fun section(title: String, list: List<String>) {

@@ -56,7 +56,34 @@ class LocalLibrary(private val context: Context, private val user: () -> String?
     fun exists(item: SavedItem) = file(current(), item.id, ".json").exists()
 
     suspend fun list(): List<SavedItem> = withContext(Dispatchers.IO) {
-        val dir = folder(current())
+        val account = current()
+        val dir = folder(account)
+        synchronized(lock) {
+            val key = "aemeath-v1:$account"
+            if (!prefs.getBoolean(key, false) && user() != null && current() == account) {
+                dir.mkdirs()
+                val existing = dir.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull {
+                    runCatching { Json.decodeFromString<SavedItem>(it.readText()) }.getOrNull()
+                }.filter { it.sticker }.map { file(account, it.id, ".bin") }
+                val names = context.assets.list("aemeath").orEmpty().sorted()
+                names.forEachIndexed { index, name ->
+                    val bytes = context.assets.open("aemeath/$name").use { it.readBytes() }
+                    val id = UUID.nameUUIDFromBytes(bytes).toString()
+                    if (file(account, id, ".json").exists() || existing.any {
+                            it.length() == bytes.size.toLong() && it.readBytes().contentEquals(bytes)
+                        }) return@forEachIndexed
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    val m = Message(id, "", checkNotNull(user()), "我", 0, "sticker", name, "local",
+                        "image/png", opts.outWidth, opts.outHeight, bytes.size.toLong(), name)
+                    file(account, id, ".bin").writeBytes(bytes)
+                    val temp = file(account, id, ".tmp")
+                    temp.writeText(Json.encodeToString(SavedItem(id, m, true, (names.size - index).toLong())))
+                    check(temp.renameTo(file(account, id, ".json")))
+                }
+                prefs.edit().putBoolean(key, true).apply()
+            }
+        }
         dir.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull {
             runCatching { Json.decodeFromString<SavedItem>(it.readText()) }.getOrNull()
         }.sortedByDescending { it.added }

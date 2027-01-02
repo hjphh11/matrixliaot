@@ -1,25 +1,25 @@
 {
-  "versionCode": 25,
-  "versionName": "1.19.1",
-  "notes": "修复按压和长按消息时圆角外露出的矩形灰底。自己发出的蓝色气泡中，换行链接现在与正文同色并保留下划线。",
+  "versionCode": 26,
+  "versionName": "1.20.0",
+  "notes": "新增 18 枚爱弥斯透明表情，保留已有收藏。聊天输入框边界更清晰，长按头像提及后光标落在空格后。聊天背景支持预览、群聊默认和单独覆盖。文件可下载、重试和打开，视频展示真实封面与时长。",
   "variants": {
+    "armeabi-v7a": {
+      "size": 13607727,
+      "sha256": "7cab0338512c3c1bff87bc60c15d9f2e3417aa72ff9b158115fe8b6dd9b9ed02"
+    },
     "x86_64": {
-      "size": 10035486,
-      "sha256": "cacaa2300833727c384d1d3a5b8d3371227c6259fb3237175017499446b1fe27"
+      "size": 14078312,
+      "sha256": "1dbcadc20439f43fb2ede0a8b73977d1a9f8ce960b88fcb26c215c3418b73a88"
     },
     "x86": {
-      "size": 10269785,
-      "sha256": "dad1e5237d29f33dfbee91f184503d361813a727b67721aeef3bb6accfec244a"
-    },
-    "armeabi-v7a": {
-      "size": 9564901,
-      "sha256": "8205ea007ed6459d1e7d1d8bc914f8c958d4dd38bb1134501d547b5cccb36474"
+      "size": 14312611,
+      "sha256": "e54cbe971a00b9c06b3bf4314590212fe514c69b772b6abbfd135339e6e32cc0"
     },
     "arm64-v8a": {
-      "size": 9736115,
-      "sha256": "aa5bd26ade949a260ba90b684efb40b587fe189125a100dead10d8f7b090181a"
+      "size": 13778941,
+      "sha256": "834752ec4df836dbb0eb9a9ae4f4126099a2e1e89222312eda5718d64d27e4cb"
     }
   },
-  "size": 28732887,
-  "sha256": "32650516e940335b5a74e9e70288eb9b3a237eb13cc156bb982fbc2026550d4e"
+  "size": 32775713,
+  "sha256": "9c9266cff0cd925885c91f2a50aa4c3241131563555c1965903199325da5c44f"
 }

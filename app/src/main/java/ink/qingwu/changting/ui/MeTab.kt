@@ -90,6 +90,8 @@ fun MeTab(contentPadding: PaddingValues) {
         repo.refreshNotificationPermission()
         if (granted) repo.reapplyPush()
     }
+    var groupBackground by rememberSaveable { mutableStateOf(false) }
+    if (groupBackground) BackgroundPage(GROUP_BACKGROUND, false) { groupBackground = false }
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
     var usage by remember { mutableStateOf<StorageUsage?>(null) }
     LaunchedEffect(page) {
@@ -158,6 +160,8 @@ fun MeTab(contentPadding: PaddingValues) {
                         SettingsGroup {
                             SettingsLink(Icons.Outlined.StarOutline, "收藏", "") { page = SettingsPage.FAVORITES }
                             if (!useMochi) WeDivider(56.dp)
+                            SettingsLink(Icons.Outlined.Palette, "所有群聊默认背景", "") { groupBackground = true }
+                            WeDivider(16.dp)
                             SettingsLink(Icons.Outlined.Palette, SettingsPage.APPEARANCE.title, LocalAppearance.current.label) {
                                 page = SettingsPage.APPEARANCE
                             }

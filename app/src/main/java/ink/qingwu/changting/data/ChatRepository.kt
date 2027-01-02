@@ -1320,7 +1320,7 @@ class ChatRepository(context: Context) {
         val info = content.obj("info")
         val mediaUrl = content.obj("file")?.let { storeFile(it) } ?: content.str("url")?.takeIf { it.startsWith("mxc://") }
         val filename = content.str("filename") ?: if (kind in setOf("image", "sticker", "video", "file", "audio")) body else null
-        if (kind == "audio") info?.long("duration")?.takeIf { it > 0 }?.let { db.putMeta("duration:$eventId", it.toString()) }
+        if (kind == "audio" || kind == "video") info?.long("duration")?.takeIf { it > 0 }?.let { db.putMeta("duration:$eventId", it.toString()) }
         val message = Message(
             eventId = eventId, roomId = roomId, sender = sender, senderName = db.memberName(roomId, sender),
             ts = ts, kind = kind, body = body, mediaUrl = mediaUrl, mime = info?.str("mimetype"),
