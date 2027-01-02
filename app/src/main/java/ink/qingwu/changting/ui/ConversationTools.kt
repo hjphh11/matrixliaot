@@ -46,9 +46,7 @@ internal fun InviteMembers(room: String, rights: RoomAccess?, close: () -> Unit)
     ToolPage({ if (!busy) close() }, "邀请成员", actions = {
         AppTextButton({ submit(ids) }, enabled = !busy && ids.isNotEmpty()) { Text("邀请 (${ids.size})") }
     }) {
-        if (busy) AppSpinner() else SearchField(input, "@用户:服务器，多个 ID 用空格分隔") { input = it }
-        if (result.isEmpty() && !busy) Text("输入完整 Matrix ID，或从下方选择联系人。已加入和已邀请的成员将自动跳过。",
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = WeColors.TextSecondary)
+        if (busy) AppSpinner() else SearchField(input, "Matrix ID") { input = it }
         error?.let { Text(it, Modifier.padding(16.dp), color = WeColors.ErrorText) }
         if (failed.isNotEmpty()) AppTextButton({ submit(failed) }, enabled = !busy) {
             Text("重试失败的 ${failed.size} 人")

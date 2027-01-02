@@ -104,14 +104,13 @@ internal fun SecurityDevices(repo: ChatRepository, recovery: Boolean = false) {
     if (!refreshing && devices?.isEmpty() == true) SecurityHint("服务器未返回登录设备，请核对当前账号并刷新。")
     deviceError?.let { SecurityHint(it) }
     if (!refreshing && devices?.any { it.trust == "未知" } == true)
-        SecurityHint("未知设备暂不能验证。请在另一台设备打开长亭并同步，再刷新设备。")
+        SecurityHint("未知设备暂不能验证。")
     error?.let { Text(it, Modifier.padding(16.dp), color = WeColors.ErrorText) }
     detail?.let { d ->
         AppDialog({ detail = null }, title = { Text(d.name) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("设备 ID  ${d.id}")
                 Text("信任状态  ${d.trust}")
-                if (d.trust in listOf("未验证", "已验证")) Text("打开这台设备上的长亭，接受请求后可选择扫码或核对表情。")
                 Text("IP  ${d.ip ?: "未知"}")
                 Text("最近活动  ${d.seen?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "未知"}")
             }

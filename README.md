@@ -2,10 +2,10 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.20.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.20.1`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector。端到端加密使用 Matrix Rust SDK 的 Android 加密组件。
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2026.02.00 / minSdk 26（Android 8+）/ targetSdk 37
-- [常用手机 ARM64 小包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.20.0-arm64-v8a.apk) · [通用包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.20.0-debug.apk) · [GitHub 全部版本文件](https://github.com/hjphh11/matrixliaot/releases/tag/v1.20.0)
+- [常用手机 ARM64 小包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.20.1-arm64-v8a.apk) · [通用包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.20.1-debug.apk) · [GitHub 全部版本文件](https://github.com/hjphh11/matrixliaot/releases/tag/v1.20.1)
 
 不确定处理器类型请使用通用包。1.15.0 及更早版本的应用内更新下载通用包。1.16.0 起更新器按设备首选 ABI 下载对应包。所有包均为优化构建，沿用历史调试签名。通用包为兼容旧更新器保留文件名中的 debug。
 

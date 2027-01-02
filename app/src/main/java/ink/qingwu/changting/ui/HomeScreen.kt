@@ -124,7 +124,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            Box(Modifier.padding(bottom = 12.dp)) {
+            Box(Modifier.padding(top = if (mochi) 12.dp else 0.dp, bottom = 12.dp)) {
                 WeBottomBar(backdrop, selected = tab, unread = unread, onSelect = { tab = it })
             }
         }

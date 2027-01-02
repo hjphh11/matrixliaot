@@ -110,7 +110,6 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         StorageRow("收藏、表情原件与壁纸", usage.resourceBytes, WeColors.Action)
         StorageRow("应用与其他数据", usage.totalBytes - usage.cacheBytes - usage.historyBytes - usage.resourceBytes, WeColors.TextSecondary)
     }
-    Text("清理缓存不会删除收藏、壁纸、待发送内容或密钥。", Modifier.padding(16.dp), color = WeColors.TextSecondary, fontSize = 13.sp)
     feedback?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = WeColors.TextPrimary) }
     Spacer(Modifier.height(24.dp))
 

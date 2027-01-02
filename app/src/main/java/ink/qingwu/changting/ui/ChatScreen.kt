@@ -484,12 +484,16 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                 AppTextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
+                val background = chatBackground(roomId, isGroup)
+                val onWhite = background == WHITE_BACKGROUND
+                val hint = if (onWhite) Color(0xFF62626A) else WeColors.TextHint
+                val secondary = if (onWhite) hint else WeColors.TextSecondary
                 LazyColumn(
                     // Anchor the newest row above the composer as the keyboard or panels resize it.
                     reverseLayout = true,
                     verticalArrangement = Arrangement.Top,
                     state = listState,
-                    modifier = Modifier.fillMaxSize().then(chatBackground(roomId, isGroup)).pointerInput(roomId) {
+                    modifier = Modifier.fillMaxSize().then(backdrop(background)).pointerInput(roomId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             focus.clearFocus()
@@ -514,14 +518,16 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                         }
                     ) { item ->
                         when (item) {
-                            is ChatItem.TimeMark -> TimeSeparator(item.ts)
-                            is ChatItem.System -> SystemLine(item.text)
+                            is ChatItem.TimeMark -> TimeSeparator(item.ts, hint)
+                            is ChatItem.System -> SystemLine(item.text, hint)
                             is ChatItem.Msg -> {
                                 val m = item.m
                                 val mine = m.sender == selfId
                                 MessageRow(
                                     m = m,
                                     mine = mine,
+                                    secondary = secondary,
+                                    hint = hint,
                                     showName = !mine && isGroup,
                                     avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
                                     reactions = reactions[m.eventId],
@@ -596,7 +602,7 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
                             val local = history.size > historyLimit
                             when {
                                 loadingHistory || fetching -> AppSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = WeColors.TextHint)
+                                !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = hint)
                                 else -> {
                                     historyError?.let { Text(it, fontSize = 12.sp, color = WeColors.ErrorText) }
                                     AppTextButton(onClick = {
@@ -797,16 +803,16 @@ private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?
 }
 
 @Composable
-private fun TimeSeparator(ts: Long) {
+private fun TimeSeparator(ts: Long, hint: Color) {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(TimeFormat.chatTime(ts), fontSize = 12.sp, color = WeColors.TextHint)
+        Text(TimeFormat.chatTime(ts), fontSize = 12.sp, color = hint)
     }
 }
 
 @Composable
-private fun SystemLine(text: String) {
+private fun SystemLine(text: String, hint: Color) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 12.sp, color = WeColors.TextHint, textAlign = TextAlign.Center, lineHeight = 16.sp)
+        Text(text, fontSize = 12.sp, color = hint, textAlign = TextAlign.Center, lineHeight = 16.sp)
     }
 }
 
@@ -814,6 +820,8 @@ private fun SystemLine(text: String) {
 private fun MessageRow(
     m: Message,
     mine: Boolean,
+    secondary: Color,
+    hint: Color,
     showName: Boolean,
     avatarUrl: String?,
     reactions: List<Pair<String, Int>>?,
@@ -855,7 +863,7 @@ private fun MessageRow(
                 Text(
                     text = if (mentioned) "${m.senderName}  @了你" else m.senderName,
                     fontSize = if (mentioned) 14.sp else 12.sp,
-                    color = if (mentioned) WeColors.ErrorText else WeColors.TextSecondary,
+                    color = if (mentioned) WeColors.ErrorText else secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 2.dp, bottom = 3.dp)
@@ -863,7 +871,7 @@ private fun MessageRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (mine && (m.status == "sending" || m.status == "uploading")) {
-                    AppSpinner(Modifier.size(16.dp), color = WeColors.TextHint, strokeWidth = 2.dp)
+                    AppSpinner(Modifier.size(16.dp), color = hint, strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
                 }
                 if (mine && m.status == "failed") {
@@ -877,7 +885,7 @@ private fun MessageRow(
                 }
                 MessageBubble(m, mine, quote, pinLabel, selecting, jump, onAction, onImageClick)
             }
-            if (m.edited) Text("已编辑", color = WeColors.TextHint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+            if (m.edited) Text("已编辑", color = hint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
             if (!reactions.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -1094,7 +1102,7 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
             }.clickable { expanded = !expanded }, contentAlignment = Alignment.Center) {
             Spacer(Modifier.size(38.dp, 4.dp).background(WeColors.TextSecondary.copy(alpha = .55f), CircleShape))
         }
-        if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
+        if (search) SearchField(query, "搜索表情") { query = it }
         WeDivider()
         val visibleCategory = category.coerceAtMost(3 + maxOf(1, packs.size))
         key(visibleCategory, search, query) {
@@ -1137,7 +1145,7 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
                     section(if (matches.isEmpty()) "未找到表情" else "搜索结果", matches)
                 } else if (visibleCategory in groups.indices) {
                     if (visibleCategory == 0 && recent.isNotEmpty()) section("最近使用", recent)
-                    section(if (visibleCategory == 1 && favorites.isEmpty()) "长按任意表情即可收藏" else labels[visibleCategory], groups[visibleCategory])
+                    section(if (visibleCategory == 1 && favorites.isEmpty()) "暂无收藏" else labels[visibleCategory], groups[visibleCategory])
                 }
             }
         }

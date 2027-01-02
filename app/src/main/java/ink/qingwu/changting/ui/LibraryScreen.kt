@@ -159,19 +159,19 @@ internal fun StickerPanel(send: (SavedItem) -> Unit, items: List<SavedItem>, hei
 }
 
 @Composable
-internal fun chatBackground(room: String, group: Boolean): Modifier {
+internal fun chatBackground(room: String, group: Boolean): String? {
     val library = LocalRepo.current.library
     val revision by library.revision.collectAsState()
-    val bg = remember(revision, room, group) {
+    return remember(revision, room, group) {
         library.background(room) ?: if (group) library.background(GROUP_BACKGROUND) else null
     }
-    return backdrop(bg)
 }
 
+internal const val WHITE_BACKGROUND = "#FFFFFF"
 internal const val GROUP_BACKGROUND = "groups"
 
 @Composable
-private fun backdrop(bg: String?): Modifier {
+internal fun backdrop(bg: String?): Modifier {
     if (bg == null) return Modifier
     if (bg.startsWith("#")) return Modifier.background(Color(android.graphics.Color.parseColor(bg)))
     val model = if (bg.startsWith("content:")) android.net.Uri.parse(bg) else LocalRepo.current.library.backgroundFile(bg)
@@ -187,6 +187,7 @@ internal fun BackgroundRow(room: String, group: Boolean) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     DetailRow("聊天背景", when {
         bg == null -> if (group) "跟随群聊默认" else "默认"
+        bg == WHITE_BACKGROUND -> "纯白色"
         bg.startsWith("#") -> "纯色"
         else -> "图片"
     }) { open = true }
@@ -218,33 +219,36 @@ internal fun BackgroundPage(room: String, group: Boolean, close: () -> Unit) {
             }
         }) { Text(if (saving) "保存中…" else "保存") }
     }) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
-            val preview = choice ?: if (group) library.background(GROUP_BACKGROUND) else null
-            Column(Modifier.fillMaxWidth().height(236.dp).clip(RoundedCornerShape(20.dp))
-                .background(WeColors.ChatBg).then(backdrop(preview)).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-                Text("聊天背景预览", color = WeColors.TextPrimary, modifier = Modifier
-                    .background(WeColors.ListBg, RoundedCornerShape(14.dp)).padding(12.dp))
-                Text("看起来不错！", color = Color.White, modifier = Modifier.align(Alignment.End)
-                    .background(Color(0xFF2879E8), RoundedCornerShape(14.dp)).padding(12.dp))
-            }
-            if (room == GROUP_BACKGROUND) Text("仅用于未单独设置背景的群聊", color = WeColors.TextSecondary,
-                modifier = Modifier.padding(vertical = 12.dp), fontSize = 14.sp)
-            listOf("#ECE8DF", "#D4E7DC", "#D2E4FC", "#F4DBE6", "#242733", "#1F3836", "#223852", "#443344")
-                .chunked(4).forEach { colors ->
-                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        colors.forEach { color ->
-                            Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                                .background(Color(android.graphics.Color.parseColor(color))).clickable { choice = color },
-                                contentAlignment = Alignment.Center) {
-                                if (choice == color) Text("✓", color = if (color[1] in 'A'..'F') Color.Black else Color.White)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                val preview = choice ?: if (group) library.background(GROUP_BACKGROUND) else null
+                Column(Modifier.fillMaxWidth().height(236.dp).clip(RoundedCornerShape(20.dp))
+                    .background(WeColors.ChatBg).then(backdrop(preview)).padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+                    Text("聊天背景预览", color = WeColors.TextPrimary, modifier = Modifier
+                        .background(WeColors.ListBg, RoundedCornerShape(14.dp)).padding(12.dp))
+                    Text("看起来不错！", color = Color.White, modifier = Modifier.align(Alignment.End)
+                        .background(Color(0xFF2879E8), RoundedCornerShape(14.dp)).padding(12.dp))
+                }
+                listOf("#ECE8DF", "#D4E7DC", "#D2E4FC", "#F4DBE6", "#242733", "#1F3836", "#223852", "#443344")
+                    .chunked(4).forEach { colors ->
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            colors.forEach { color ->
+                                Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                                    .background(Color(android.graphics.Color.parseColor(color))).clickable { choice = color },
+                                    contentAlignment = Alignment.Center) {
+                                    if (choice == color) Text("✓", color = if (color[1] in 'A'..'F') Color.Black else Color.White)
+                                }
                             }
                         }
                     }
-                }
+            }
             Spacer(Modifier.height(16.dp))
-            DetailRow("从相册选择", if (choice?.startsWith("content:") == true) "✓" else "") { picker.launch("image/*") }
-            DetailRow(if (group) "恢复跟随群聊默认" else "恢复默认", if (choice == null) "✓" else "") { choice = null }
+            SettingsGroup {
+                DetailRow("纯白色", if (choice == WHITE_BACKGROUND) "✓" else "") { choice = WHITE_BACKGROUND }
+                DetailRow("从相册选择", if (choice?.startsWith("content:") == true) "✓" else "") { picker.launch("image/*") }
+                DetailRow(if (group) "恢复跟随群聊默认" else "恢复默认", if (choice == null) "✓" else "") { choice = null }
+            }
         }
     }
 }

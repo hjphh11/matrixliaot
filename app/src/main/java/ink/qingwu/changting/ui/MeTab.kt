@@ -106,7 +106,7 @@ fun MeTab(contentPadding: PaddingValues) {
         states.SaveableStateProvider(visible.name) {
             if (visible == SettingsPage.HISTORY) HistoryManager(back, contentPadding) { usage = it }
             else if (visible == SettingsPage.FAVORITES) FavoritesPage(contentPadding)
-            else Column(Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState())) {
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding)) {
                 when (visible) {
                     SettingsPage.FAVORITES, SettingsPage.HISTORY -> Unit
                     SettingsPage.SECURITY -> SecurityDevices(repo)

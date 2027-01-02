@@ -162,18 +162,18 @@ internal fun CloudSettings(repo: ChatRepository, recovery: Boolean, other: Login
         else -> "尚未备份房间密钥"
     }
     val summary = when {
-        state == null -> "检查这台设备能否恢复已加密的聊天记录。"
+        state == null -> null
         needsKey -> "输入原设备保存的长亭恢复密钥，或先验证另一台设备。请勿输入登录密码。"
-        state.localKey && !state.enabled && state.total == 0L -> "可以直接恢复云端密钥，无需重新输入。恢复后将开启自动备份。"
-        state.localKey -> "已备份 ${state.backedUp} / ${state.total} 条密钥。换机时需要恢复密钥。"
-        recovery -> "云端暂无备份。请先在能读到消息的原设备上开启备份，或导入密钥文件。"
-        else -> "使用加密聊天时，备份密钥可帮助换机后读取历史消息。普通聊天无需设置。"
+        state.localKey && !state.enabled && state.total == 0L -> null
+        state.localKey -> "已备份 ${state.backedUp} / ${state.total} 条密钥"
+        recovery -> "云端暂无备份"
+        else -> null
     }
     SectionGap()
     SettingsGroup {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(heading, fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = WeColors.TextPrimary)
-            Text(summary, color = WeColors.TextSecondary, fontSize = 14.sp, lineHeight = 20.sp)
+            if (summary != null) Text(summary, color = WeColors.TextSecondary, fontSize = 14.sp, lineHeight = 20.sp)
             if (mode.isEmpty()) error?.let { Text(it, color = WeColors.ErrorText) }
             notice?.let { Text(it, color = WeColors.TextPrimary, fontSize = 14.sp) }
             val primary = when {
@@ -212,8 +212,8 @@ internal fun CloudSettings(repo: ChatRepository, recovery: Boolean, other: Login
         }
     }
     identityError?.let { SecurityHint(it) }
-    if (identity == "暂无设备密钥") SecurityHint("服务器尚未返回本账号的设备密钥。请等待同步后点按我的身份重试，无需重置密钥。")
-    if (identity == "未验证") SecurityHint("请用已登录的设备完成验证。恢复房间密钥不会自动验证身份。")
+    if (identity == "暂无设备密钥") SecurityHint("服务器尚未返回本账号的设备密钥。")
+    if (identity == "未验证") SecurityHint("恢复房间密钥不会自动验证身份。")
     if (mode.isEmpty()) return
     val title = when (mode) {
         "identity" -> "设置跨设备身份"

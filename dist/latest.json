@@ -1,25 +1,25 @@
 {
-  "versionCode": 26,
-  "versionName": "1.20.0",
-  "notes": "新增 18 枚爱弥斯透明表情，保留已有收藏。聊天输入框边界更清晰，长按头像提及后光标落在空格后。聊天背景支持预览、群聊默认和单独覆盖。文件可下载、重试和打开，视频展示真实封面与时长。",
+  "versionCode": 27,
+  "versionName": "1.20.1",
+  "notes": "修复聊天背景页圆角和底栏遮挡，支持单独设置纯白背景，精简页面提示文字。",
   "variants": {
-    "armeabi-v7a": {
-      "size": 13607727,
-      "sha256": "7cab0338512c3c1bff87bc60c15d9f2e3417aa72ff9b158115fe8b6dd9b9ed02"
-    },
-    "x86_64": {
-      "size": 14078312,
-      "sha256": "1dbcadc20439f43fb2ede0a8b73977d1a9f8ce960b88fcb26c215c3418b73a88"
+    "arm64-v8a": {
+      "size": 13779173,
+      "sha256": "fbfe7ba8a087c7b455a24a53a2bcf455f5bd236b94e3bd42221c4e93dc85e429"
     },
     "x86": {
-      "size": 14312611,
-      "sha256": "e54cbe971a00b9c06b3bf4314590212fe514c69b772b6abbfd135339e6e32cc0"
+      "size": 14312839,
+      "sha256": "4bc1ae874946a6ed066e56d9ba766b56c0c0267c6b20ca44fb67645e7d4c3f97"
     },
-    "arm64-v8a": {
-      "size": 13778941,
-      "sha256": "834752ec4df836dbb0eb9a9ae4f4126099a2e1e89222312eda5718d64d27e4cb"
+    "armeabi-v7a": {
+      "size": 13607955,
+      "sha256": "2b4f6fb5c047734d0e74a094fcce17729bd783247b9ad7e5f8cb3160e232495b"
+    },
+    "x86_64": {
+      "size": 14078544,
+      "sha256": "e2c2278d4b67626b1b5d063e190e58e112cbd8cee238177fd18b6f7fe8f16bcb"
     }
   },
-  "size": 32775713,
-  "sha256": "9c9266cff0cd925885c91f2a50aa4c3241131563555c1965903199325da5c44f"
+  "size": 32775945,
+  "sha256": "878308aae9461ae376e1ced8c9a1f0605d7a17650fef53bcc11bd23f6630c85a"
 }
