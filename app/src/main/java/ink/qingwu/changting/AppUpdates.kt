@@ -21,13 +21,13 @@ enum class UpdateSource(val title: String, val base: String) {
     RAIN("雨云", "https://cn-nb1.rains3.com/qingwu/changting");
 
     val manifest get() = if (this == GITHUB) "$base/latest/download/latest.json" else "$base/latest.json"
-    fun apk(version: String): String {
+    fun apk(version: String, abi: String?): String {
         val dir = if (this == GITHUB) "$base/download/v$version" else base
-        return "$dir/changting-$version-debug.apk"
+        return "$dir/changting-$version-${abi ?: "debug"}.apk"
     }
 }
 
-data class Release(val version: String, val code: Long, val size: Long, val sha256: String, val notes: String)
+data class Release(val version: String, val code: Long, val size: Long, val sha256: String, val notes: String, val abi: String? = null)
 data class UpdateState(
     val source: UpdateSource,
     val release: Release? = null,
@@ -79,8 +79,11 @@ class AppUpdates(private val context: Context) {
                 val body = response.peekBody(65537).bytes()
                 if (body.size > 65536) throw Failure("版本信息过大")
                 val json = JSONObject(body.toString(Charsets.UTF_8))
-                Release(json.getString("versionName"), json.getLong("versionCode"), json.getLong("size"),
-                    json.getString("sha256"), json.optString("notes")).also {
+                val abi = Build.SUPPORTED_ABIS.firstOrNull()
+                    ?.takeIf { json.optJSONObject("variants")?.has(it) == true }
+                val artifact = if (abi == null) json else json.getJSONObject("variants").getJSONObject(abi)
+                Release(json.getString("versionName"), json.getLong("versionCode"), artifact.getLong("size"),
+                    artifact.getString("sha256"), json.optString("notes"), abi).also {
                     if (!it.version.matches(Regex("""[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}""")) ||
                         it.code < 1 || it.size !in 1L..200_000_000L || !it.sha256.matches(Regex("[a-f0-9]{64}")))
                         throw Failure("版本信息格式错误")
@@ -105,7 +108,7 @@ class AppUpdates(private val context: Context) {
         val start = state.value.copy(error = null, received = 0, ready = null)
         val release = start.release ?: return
         if (active != null || release.code <= BuildConfig.VERSION_CODE) return
-        runRequest(start, start.source.apk(release.version)) { call ->
+        runRequest(start, start.source.apk(release.version, release.abi)) { call ->
             folder.mkdirs()
             val temp = File(folder, "download.part.apk")
             val dest = File(folder, "${release.sha256}.apk")

@@ -4,10 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / "app/build/outputs/apk/debug"
+BUILD = ROOT / "app/build/outputs/apk/release"
 DIST = ROOT / "dist"
 ENDPOINT = "https://cn-nb1.rains3.com"
 BUCKET = "qingwu"
@@ -17,17 +18,27 @@ def prepare(notes):
     meta = json.loads((BUILD / "output-metadata.json").read_bytes())
     if meta["applicationId"] != "ink.qingwu.changting":
         raise ValueError("Unexpected application ID")
-    item, = meta["elements"]
-    apk = BUILD / item["outputFile"]
-    version = item["versionName"]
-    target = DIST / f"changting-{version}-debug.apk"
-    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-    manifest = dict(versionCode=item["versionCode"], versionName=version,
-                    size=apk.stat().st_size, sha256=digest, notes=notes)
+    elements = meta["elements"]
+    version = elements[0]["versionName"]
+    code = elements[0]["versionCode"]
+    manifest = dict(versionCode=code, versionName=version, notes=notes, variants={})
     DIST.mkdir(exist_ok=True)
-    shutil.copyfile(apk, target)
+    for item in elements:
+        if (item["versionName"], item["versionCode"]) != (version, code):
+            raise ValueError("Inconsistent version")
+        abi = next((v["value"] for v in item["filters"] if v["filterType"] == "ABI"), None)
+        apk = BUILD / item["outputFile"]
+        info = dict(size=apk.stat().st_size, sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+        if abi:
+            manifest["variants"][abi] = info
+        else:
+            manifest.update(info)
+        # Older clients construct this filename themselves for universal updates.
+        shutil.copyfile(apk, DIST / f"changting-{version}-{abi or 'debug'}.apk")
+        print(abi or "universal", info)
+    if "sha256" not in manifest or set(manifest["variants"]) != {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}:
+        raise ValueError("Build with -PpublishApks assembleRelease")
     (DIST / "latest.json").write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode())
-    print(version, digest)
 
 
 def publish():
@@ -39,10 +50,14 @@ def publish():
                                     request_checksum_calculation="when_required"))
     manifest = DIST / "latest.json"
     info = json.loads(manifest.read_bytes())
-    apk = DIST / f"changting-{info['versionName']}-debug.apk"
-    if hashlib.sha256(apk.read_bytes()).hexdigest() != info["sha256"] or apk.stat().st_size != info["size"]:
-        raise ValueError("APK differs from manifest")
-    for file in (apk, manifest):
+    apks = []
+    for suffix, expected in {"debug": info, **info.get("variants", {})}.items():
+        apk = DIST / f"changting-{info['versionName']}-{suffix}.apk"
+        if hashlib.sha256(apk.read_bytes()).hexdigest() != expected["sha256"] or apk.stat().st_size != expected["size"]:
+            raise ValueError("APK differs from manifest")
+        apks.append(apk)
+
+    def upload(file):
         key = "changting/" + file.name
         content = file.read_bytes()
         mime = "application/json" if file == manifest else "application/vnd.android.package-archive"
@@ -53,7 +68,11 @@ def publish():
         with urlopen(f"{ENDPOINT}/{BUCKET}/{key}", timeout=120) as response:
             if response.read(len(content) + 1) != content:
                 raise ValueError("Public download differs from local file")
-        print("Verified", key)
+        print("Verified", key, flush=True)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(upload, apks))
+    upload(manifest)
 
 
 if __name__ == "__main__":

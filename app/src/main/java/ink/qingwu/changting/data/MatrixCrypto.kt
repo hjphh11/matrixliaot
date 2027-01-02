@@ -87,8 +87,24 @@ internal class MatrixCrypto(context: Context, private val user: String, private 
         backup.run(api, engine.value, action, secret)
     }
 
+    // Empty key counts and device list metadata are present even in plain-text accounts.
+    fun needsSync(response: JsonObject, encryptedRoom: Boolean): Boolean {
+        if (encryptedRoom || engine.isInitialized() || backup.isEnabled()) return true
+        if (!response.obj("to_device")?.arr("events").isNullOrEmpty()) return true
+        return response.obj("rooms")?.obj("join").orEmpty().values.any { room ->
+            fun relevant(section: String) = room.objOrNull()?.obj(section)?.arr("events").orEmpty().any {
+                val event = it.objOrNull() ?: return@any false
+                when (event.str("type")) {
+                    "m.room.encryption", "m.room.encrypted" -> true
+                    else -> event.isVerification()
+                }
+            }
+            relevant("state") || relevant("timeline")
+        }
+    }
+
     suspend fun automaticBackup(api: MatrixApi) = lock.withLock {
-        if (!disposed) backup.automatic(api, engine.value)
+        if (!disposed && backup.isEnabled()) backup.automatic(api, engine.value)
     }
 
     suspend fun recoveryKey(new: Boolean) = lock.withLock {

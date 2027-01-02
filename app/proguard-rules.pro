@@ -1,0 +1,82 @@
+# JNA resolves native methods and FFI structure fields by name.
+-keep class com.sun.jna.** { *; }
+-keep class org.matrix.rustcomponents.sdk.crypto.** { *; }
+-keep class uniffi.** { *; }
+# JNA desktop-only APIs are unavailable on Android.
+-dontwarn java.awt.Component
+-dontwarn java.awt.GraphicsEnvironment
+-dontwarn java.awt.HeadlessException
+-dontwarn java.awt.Window
+# WorkManager uses reflection to instantiate the Room database and persisted workers.
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class ink.qingwu.changting.push.SyncWorker { *; }
+-keep @kotlinx.serialization.Serializable class ink.qingwu.changting.** { *; }
+-keep class ink.qingwu.changting.**$$serializer { *; }
+
+# Shared entry points referenced from the separately compiled instrumentation APK.
+# The target and test APKs are shrunk independently.
+-keep class androidx.compose.runtime.internal.StabilityInferred { *; }
+-keep class androidx.compose.ui.text.AnnotatedString { *; }
+-keep class com.google.zxing.Binarizer { *; }
+-keep class com.google.zxing.BinaryBitmap { *; }
+-keep class com.google.zxing.LuminanceSource { *; }
+-keep class com.google.zxing.RGBLuminanceSource { *; }
+-keep class com.google.zxing.Result { *; }
+-keep class com.google.zxing.ResultMetadataType { *; }
+-keep class com.google.zxing.common.HybridBinarizer { *; }
+-keep class com.google.zxing.qrcode.QRCodeReader { *; }
+-keep class ink.qingwu.changting.data.BackupStatus { *; }
+-keep class ink.qingwu.changting.data.EncryptedMedia { *; }
+-keep class ink.qingwu.changting.data.JsonExtKt { *; }
+-keep class ink.qingwu.changting.data.LoginDevice { *; }
+-keep class ink.qingwu.changting.data.MatrixApi { *; }
+-keep class ink.qingwu.changting.data.MatrixCrypto { *; }
+-keep class ink.qingwu.changting.data.RichContentKt { *; }
+-keep class ink.qingwu.changting.data.ServerProfile { *; }
+-keep class ink.qingwu.changting.data.Session { *; }
+-keep class ink.qingwu.changting.data.VerificationFlow { *; }
+-keep class ink.qingwu.changting.ui.RichMessageKt { *; }
+-keep class ink.qingwu.changting.ui.VerificationQrKt { *; }
+-keep class kotlin.ExceptionsKt { *; }
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.Result { *; }
+-keep class kotlin.Result$Companion { *; }
+-keep class kotlin.ResultKt { *; }
+-keep class kotlin.Unit { *; }
+-keep class kotlin.collections.CollectionsKt { *; }
+-keep class kotlin.collections.CollectionsKt___CollectionsKt { *; }
+-keep class kotlin.collections.MapsKt___MapsKt { *; }
+-keep class kotlin.coroutines.Continuation { *; }
+-keep class kotlin.coroutines.CoroutineContext { *; }
+-keep class kotlin.coroutines.intrinsics.IntrinsicsKt { *; }
+-keep class kotlin.coroutines.jvm.internal.Boxing { *; }
+-keep class kotlin.coroutines.jvm.internal.ContinuationImpl { *; }
+-keep class kotlin.coroutines.jvm.internal.DebugMetadata { *; }
+-keep class kotlin.coroutines.jvm.internal.SpillingKt { *; }
+-keep class kotlin.coroutines.jvm.internal.SuspendLambda { *; }
+-keep class kotlin.jvm.functions.Function1 { *; }
+-keep class kotlin.jvm.functions.Function2 { *; }
+-keep class kotlin.jvm.internal.DefaultConstructorMarker { *; }
+-keep class kotlin.jvm.internal.FakeKt { *; }
+-keep class kotlin.jvm.internal.Intrinsics { *; }
+-keep class kotlin.jvm.internal.Ref { *; }
+-keep class kotlin.jvm.internal.Ref$IntRef { *; }
+-keep class kotlin.jvm.internal.Ref$ObjectRef { *; }
+-keep class kotlin.jvm.internal.SourceDebugExtension { *; }
+-keep class kotlin.text.Charsets { *; }
+-keep class kotlin.text.StringsKt { *; }
+-keep class kotlinx.coroutines.BuildersKt { *; }
+-keep class kotlinx.coroutines.CoroutineScope { *; }
+-keep class kotlinx.serialization.json.Json { *; }
+-keep class kotlinx.serialization.json.Json$Default { *; }
+-keep class kotlinx.serialization.json.JsonArray { *; }
+-keep class kotlinx.serialization.json.JsonArrayBuilder { *; }
+-keep class kotlinx.serialization.json.JsonElement { *; }
+-keep class kotlinx.serialization.json.JsonElementBuildersKt { *; }
+-keep class kotlinx.serialization.json.JsonElementKt { *; }
+-keep class kotlinx.serialization.json.JsonObject { *; }
+-keep class kotlinx.serialization.json.JsonObjectBuilder { *; }
+-keep class kotlin.collections.CollectionsKt* { *; }
+-keep class kotlin.text.StringsKt* { *; }
+-keep class kotlinx.coroutines.BuildersKt* { *; }
+-keep class kotlin.coroutines.intrinsics.IntrinsicsKt* { *; }

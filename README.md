@@ -2,16 +2,21 @@
 
 给长亭做的原生 Android 聊天客户端：**底层直接使用 Matrix Client-Server 协议**，登录时自选任意 Matrix 服务器（内置 `.well-known` 发现 + 协议版本自动协商，兼容新老服务器），底部导航为消息、通讯录、我。消息页右上角的加号集中提供创建房间、加入聊天和公开房间入口。
 
-- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.15.0`
+- 应用名：长亭　包名：`ink.qingwu.changting`　版本：`1.16.0`
 - 技术栈：Kotlin + Jetpack Compose（Material 3）+ OkHttp + kotlinx.serialization + 原生 SQLite + WorkManager + UnifiedPush Connector。端到端加密使用 Matrix Rust SDK 的 Android 加密组件。
 - 工具链：AGP 9.5.3（内置 Kotlin）/ Gradle 9.6.0 / Kotlin 2.2.21 / Compose BOM 2026.02.00 / minSdk 26（Android 8+）/ targetSdk 37
-- [下载长亭 1.15.0 APK](https://github.com/hjphh11/matrixliaot/releases/download/v1.15.0/changting-1.15.0-debug.apk) · [雨云 1.15.0 备用下载](https://cn-nb1.rains3.com/qingwu/changting/changting-1.15.0-debug.apk)（调试签名）
+- [常用手机 ARM64 小包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.16.0-arm64-v8a.apk) · [通用包](https://cn-nb1.rains3.com/qingwu/changting/changting-1.16.0-debug.apk) · [GitHub 全部版本文件](https://github.com/hjphh11/matrixliaot/releases/tag/v1.16.0)
+
+不确定处理器类型请使用通用包。1.15.0 及更早版本的应用内更新下载通用包。1.16.0 起更新器按设备首选 ABI 下载对应包。所有包均为优化构建，沿用历史调试签名。通用包为兼容旧更新器保留文件名中的 debug。
+
+普通新会话默认不主动开启端到端加密。已加密房间继续按服务器状态加密收发，无法确认状态时停止发送。
+
 
 ### 密钥与身份
 
 请直接覆盖安装。进入「我 → 安全与隐私 → 自动备份」，离线保存恢复密钥后开启。换机使用「从云端恢复」。备份只包含房间密钥，聊天记录还需从服务器加载。请勿向他人发送恢复密钥。
 
-在 HTTPS 服务器上点「我的身份」可使用账号密码初始化跨设备签名。选择登录设备，或在通讯录点「验证」，通过当面扫码或逐项核对七个表情完成验证。对方未设置身份时，请先请对方完成设置。
+在 HTTPS 服务器上点「我的身份」可使用账号密码初始化跨设备签名。选择登录设备，或在通讯录点「验证」，通过当面扫码或逐项核对七个表情完成验证。对方未设置身份时，请对方先完成设置。
 
 
 ## 应用内更新
@@ -75,9 +80,11 @@ cd D:/zm/matrixliaot
 # 或设置环境变量 ANDROID_HOME
 
 ./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk（与 dist/changting-1.15.0-debug.apk 同源）
+# 调试包：app/build/outputs/apk/debug/app-debug.apk
+# 发布包与测试包
+./gradlew -PpublishApks -PtestRelease assembleRelease assembleReleaseAndroidTest
 
-adb install -r dist/changting-1.15.0-debug.apk
+adb install -r dist/changting-1.16.0-debug.apk
 ```
 
 ### 登录
@@ -138,7 +145,7 @@ matrixliaot/
 │        ├─ ui/                             # Theme / Components / Login / Home / Chats / Contacts / Discover / Me / Chat / RoomInfo
 │        └─ util/TimeFormat.kt              # 列表时间 / 聊天时间 / 相对时间 / 文件大小
 ├─ tools/mock_homeserver.py                 # 本地测试服务器（现代 / legacy + `/_mock/send` 注入 + pushers/推送网关转发 + 50ms 长轮询）
-├─ dist/changting-1.15.0-debug.apk          # 可安装包
+├─ dist/changting-1.16.0-debug.apk          # 可安装包
 ├─ gradle/ gradlew gradlew.bat              # Gradle Wrapper 9.6.0
 ├─ build.gradle.kts settings.gradle.kts gradle.properties .gitignore
 └─ README.md CHANGELOG.md

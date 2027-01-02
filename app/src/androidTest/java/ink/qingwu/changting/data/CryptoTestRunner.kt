@@ -30,6 +30,11 @@ class CryptoTestRunner : Instrumentation() {
         val bob = MatrixCrypto(targetContext, "@bob:test", "bob")
         try {
             val initial = buildJsonObject { put("next_batch", "1"); putJsonObject("device_one_time_keys_count") {} }
+            check(!bob.needsSync(initial, false))
+            check(bob.needsSync(initial, true))
+            val newRoom = Json.parseToJsonElement("""{"rooms":{"join":{"!room:test":{"state":{"events":[{"type":"m.room.encryption"}]}}}}}""").jsonObject
+            check(bob.needsSync(newRoom, false))
+            check(bob.needsSync(Json.parseToJsonElement("""{"to_device":{"events":[{}]}}""").jsonObject, false))
             bob.sync(b, initial)
             alice.sync(a, initial)
             val source = buildJsonObject { put("body", "你好，世界"); put("msgtype", "m.text")

@@ -132,7 +132,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     if (searchHistory) HistorySearch(roomId, { searchHistory = false }) { locate(it.eventId) }
     if (encrypt) AppDialog(onDismissRequest = { if (!changing) encrypt = false },
         title = { Text("启用端到端加密？") },
-        text = { Text("开启后无法关闭，仅保护以后的消息。未验证的成员设备也可收到密钥。退出登录或换机前，请在安全与隐私中导出房间密钥。") },
+        text = { Text("普通聊天无需开启。开启后整个房间无法关闭加密，仅保护以后的消息。换机或退出前请备份密钥。") },
         confirmButton = { AppTextButton(enabled = !changing, onClick = {
             changing = true
             scope.launch {
@@ -257,7 +257,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                         }
                         if (room.encrypted) DetailRow("端到端加密", "已开启")
                         else if (rights?.allowed(self, "m.room.encryption") == true)
-                            DetailRow("端到端加密", "开启") { encrypt = true }
+                            DetailRow("端到端加密", "未开启") { encrypt = true }
                         else DetailRow("端到端加密", "未开启")
                     }
                 }

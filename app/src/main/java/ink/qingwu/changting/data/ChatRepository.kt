@@ -54,6 +54,8 @@ class ChatRepository(context: Context) {
     private val db = ChatDb(appContext)
     @Volatile private var media: MediaCache? = null
 
+    internal fun trimMediaMemory() { media?.trimMemory() }
+
     private fun startMediaCache() {
         val id = prefs.getString("media_id", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("media_id", it).apply()
@@ -794,9 +796,11 @@ class ChatRepository(context: Context) {
                 kickImmediate = false
                 val resp = mApi.sync(since = since, timeoutMs = if (immediate) 0 else 25000, filter = SYNC_FILTER)
                 val next = resp.str("next_batch")
-                if ("device_one_time_keys_count" in resp || "to_device" in resp || "device_lists" in resp || rooms.value.any { it.encrypted }) {
+                if (api !== mApi) return
+                val currentCrypto = crypto
+                if (currentCrypto?.needsSync(resp, rooms.value.any { it.encrypted }) == true) {
                     try {
-                        crypto?.sync(mApi, resp)
+                        currentCrypto.sync(mApi, resp)
                         if (api === mApi && !resp.obj("to_device")?.arr("events").isNullOrEmpty()) {
                             // A failed verification response must not replay an already processed sync batch.
                             try { verify("poll") }

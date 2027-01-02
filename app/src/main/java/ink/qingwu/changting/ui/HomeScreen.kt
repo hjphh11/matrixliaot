@@ -14,6 +14,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -121,7 +123,11 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         containerColor = WeColors.ListBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = { WeBottomBar(backdrop, selected = tab, unread = unread, onSelect = { tab = it }) }
+        bottomBar = {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                WeBottomBar(backdrop, selected = tab, unread = unread, onSelect = { tab = it })
+            }
+        }
     ) { padding ->
         Box(Modifier.fillMaxSize().mochiBackdropSource(backdrop).background(WeColors.ListBg)) {
             tabState.SaveableStateProvider(tab) {

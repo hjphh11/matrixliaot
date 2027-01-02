@@ -25,9 +25,11 @@ data class StorageUsage(
 
 /** One private cache per login. Disk operations run on Dispatchers.IO. */
 internal class MediaCache(private val root: File) {
-    private val memory = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+    private val memory = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
+    fun trimMemory() = memory.evictAll()
+
     private val locks = Array(16) { Mutex() }
     private val revision = AtomicInteger()
     private val disk = Any()

@@ -20,6 +20,8 @@ internal class CloudBackup(folder: File) {
     private var lastCheck = 0L
     private var activeVersion: String? = null
 
+    fun isEnabled() = enabled.exists()
+
     fun automatic(api: MatrixApi, machine: OlmMachine) {
         if (!enabled.exists()) return
         val now = android.os.SystemClock.elapsedRealtime()
