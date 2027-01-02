@@ -58,13 +58,28 @@ class CryptoTestRunner : Instrumentation() {
         } finally { dir.deleteRecursively() }
     }
 
-    private suspend fun exchange() {
-        checkMedia()
+    private fun checkRichText() {
         val rich = ink.qingwu.changting.ui.styledMessage("**粗体** 和 `code`", null)
         check(rich.text == "粗体 和 code" && rich.spanStyles.size >= 2) { "Markdown: $rich" }
         val html = ink.qingwu.changting.ui.styledMessage("纯文本",
             "<mx-reply>旧引用</mx-reply><b>正文</b><script>bad()</script><a href='javascript:bad()'>链接</a>")
         check(html.text == "正文链接" && html.getLinkAnnotations(0, html.length).isEmpty())
+        val url = "https://github.com/matrix-construct/tuwunel"
+        val outgoing = ink.qingwu.changting.ui.styledMessage("fallback",
+            """前端：matrix-js-sdk<br>服务端：<br><a href="$url">$url</a>:qq_caigou:""",
+            mutableMapOf())
+        val prefix = "前端：matrix-js-sdk\n服务端：\n"
+        check(outgoing.text == prefix + url + ":qq_caigou:")
+        val end = prefix.length + url.length
+        check(outgoing.getLinkAnnotations(0, prefix.length).isEmpty())
+        check(outgoing.getLinkAnnotations(prefix.length, end).size == 1)
+        check(outgoing.getLinkAnnotations(end - 1, end).size == 1)
+        check(outgoing.getLinkAnnotations(end, outgoing.length).isEmpty())
+    }
+
+    private suspend fun exchange() {
+        checkMedia()
+        checkRichText()
         val profile = ServerProfile("test", "http://127.0.0.1:8189", "test", emptyList(), "/_matrix/client/v3", "legacy")
         fun api(id: String) = MatrixApi(profile, Session("@$id:test", id, id, profile = profile))
         val a = api("alice")

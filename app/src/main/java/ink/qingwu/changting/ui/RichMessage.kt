@@ -20,13 +20,13 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.*
 
 @Composable
-internal fun RichMessage(body: String, html: String?, room: String? = null) {
+internal fun RichMessage(body: String, html: String?, room: String? = null, linkColor: Color = Color.Unspecified) {
     val repo = LocalRepo.current
-    val parsed by produceState(AnnotatedString(body) to emptyMap<String, String>(), body, html, room) {
+    val parsed by produceState(AnnotatedString(body) to emptyMap<String, String>(), body, html, room, linkColor) {
         value = withContext(Dispatchers.Default) {
             val sources = mutableMapOf<String, String>()
             val aliases = if (room != null && shortcode.containsMatchIn(body)) repo.emojiAliases(room) else emptyMap()
-            styledMessage(body, html, sources, aliases) to sources
+            styledMessage(body, html, sources, aliases, linkColor) to sources
         }
     }
     var unavailable by remember(parsed) { mutableStateOf(emptySet<String>()) }
@@ -55,7 +55,8 @@ private val shortcode = Regex(":[a-zA-Z0-9_+-]{1,64}:")
 private val matrixImage = Regex("""mxc://[A-Za-z0-9.\[\]:-]+/[A-Za-z0-9_-]{1,255}""")
 
 internal fun styledMessage(body: String, html: String?, sources: MutableMap<String, String>? = null,
-                           roomAliases: Map<String, String> = emptyMap()): AnnotatedString {
+                           roomAliases: Map<String, String> = emptyMap(), linkColor: Color = Color.Unspecified): AnnotatedString {
+    val linkStyles = if (linkColor == Color.Unspecified) null else TextLinkStyles(style = SpanStyle(color = linkColor))
     val source = html ?: markdownHtml(body) ?: if (sources != null && shortcode.containsMatchIn(body))
         org.jsoup.nodes.Entities.escape(body) else return AnnotatedString(body)
     val root = Jsoup.parseBodyFragment(source).body()
@@ -121,7 +122,7 @@ internal fun styledMessage(body: String, html: String?, sources: MutableMap<Stri
             }
             val url = n.attr("href").takeIf { tag == "a" && (it.startsWith("https://") || it.startsWith("http://")) }
             if (style != null) pushStyle(style)
-            if (url != null) pushLink(LinkAnnotation.Url(url))
+            if (url != null) pushLink(LinkAnnotation.Url(url, linkStyles))
             n.childNodes().forEach { render(it, depth + 1) }
             if (url != null) pop()
             if (style != null) pop()

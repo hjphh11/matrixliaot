@@ -1,25 +1,25 @@
 {
-  "versionCode": 24,
-  "versionName": "1.19.0",
-  "notes": "桥接表情可行内显示，已加载的表情支持离线复用。表情面板支持拖动展开，通讯录新增拼音索引和群聊入口。存储页展示设备空间、缓存与本地资源，聊天记录可按会话选择清理。",
+  "versionCode": 25,
+  "versionName": "1.19.1",
+  "notes": "修复按压和长按消息时圆角外露出的矩形灰底。自己发出的蓝色气泡中，换行链接现在与正文同色并保留下划线。",
   "variants": {
-    "arm64-v8a": {
-      "size": 9737723,
-      "sha256": "5d32c3d21742600315bc0fa6a10f4876b507f099139337b40868f6ef5237b274"
-    },
-    "armeabi-v7a": {
-      "size": 9566505,
-      "sha256": "39b1fa2dabc1d304a62268c34b6982a6cb5e6d16daa2dc24c7cab9143bbffd3b"
+    "x86_64": {
+      "size": 10035486,
+      "sha256": "cacaa2300833727c384d1d3a5b8d3371227c6259fb3237175017499446b1fe27"
     },
     "x86": {
-      "size": 10271389,
-      "sha256": "62e6de3579c08503356371f6cb02fff2a4dc46fc8b661cb7b9d3b6b83281803b"
+      "size": 10269785,
+      "sha256": "dad1e5237d29f33dfbee91f184503d361813a727b67721aeef3bb6accfec244a"
     },
-    "x86_64": {
-      "size": 10037094,
-      "sha256": "3405994aeb35d356b53c26bcbeaebfec794dabceca3456721e9902d536a32842"
+    "armeabi-v7a": {
+      "size": 9564901,
+      "sha256": "8205ea007ed6459d1e7d1d8bc914f8c958d4dd38bb1134501d547b5cccb36474"
+    },
+    "arm64-v8a": {
+      "size": 9736115,
+      "sha256": "aa5bd26ade949a260ba90b684efb40b587fe189125a100dead10d8f7b090181a"
     }
   },
-  "size": 28734491,
-  "sha256": "6a6e5fea645840ff001ff38ed4a3ab4919651cab33340b88d5877462db1dc049"
+  "size": 28732887,
+  "sha256": "32650516e940335b5a74e9e70288eb9b3a237eb13cc156bb982fbc2026550d4e"
 }

@@ -194,7 +194,8 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                             }
                         }
                     } else if (m.kind in setOf("text", "notice", "emote") || caption) {
-                        RichMessage(text, m.html, m.roomId)
+                        RichMessage(text, m.html, m.roomId,
+                            linkColor = if (mine && useMochi) LocalContentColor.current else Color.Unspecified)
                     } else Text(text, fontSize = 16.sp, lineHeight = 22.sp)
                 }
             }
@@ -482,7 +483,9 @@ private fun BubbleFrame(mine: Boolean, framed: Boolean, modifier: Modifier, cont
     if (useMochi) {
         val colors = MochiMessageBubbleDefaults.colors(mine)
         MochiMessageBubble(
-            outgoing = mine, colors = colors, modifier = modifier,
+            outgoing = mine, colors = colors,
+            // Mochi clips its content after the caller's modifiers. Clip the press ripple too.
+            modifier = Modifier.clip(MochiMessageBubbleDefaults.shape(mine)).then(modifier),
             contentPadding = if (framed) MochiMessageBubbleDefaults.ContentPadding else PaddingValues(0.dp)
         ) {
             CompositionLocalProvider(LocalContentColor provides colors.content, content = content)
