@@ -3,6 +3,12 @@ package ink.qingwu.changting.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import ui.feice.mochi.effect.overscroll.rememberMochiOverscrollEffect
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,6 +20,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.persistentListOf
 import ui.feice.mochi.basic.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import ui.feice.mochi.picker.MochiDate
+import ui.feice.mochi.picker.MochiDatePicker
+import java.time.LocalDate
+import java.util.Locale
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 internal fun AppButton(
@@ -92,9 +109,18 @@ internal fun AppDialog(
         MochiDialog(visible = true, onDismissRequest = onDismissRequest, title = "",
             actions = persistentListOf(), dismissOnOutsideTap = true) {
             CompositionLocalProvider(LocalContentColor provides WeColors.TextPrimary) {
-                ProvideTextStyle(MaterialTheme.typography.titleMedium) { title?.invoke() }
-                text?.invoke()
-                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.End) {
+                if (title != null) ProvideTextStyle(MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)) { title() }
+                // Reserve space for actions even when the keyboard or large text reduces dialog height.
+                if (text != null) MochiDialogScrollContent(
+                    modifier = Modifier.weight(1f, fill = false), maxHeight = 560.dp
+                ) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp, lineHeight = 21.sp)) { text() }
+                }
+                FlowRow(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
                     dismissButton?.invoke()
                     confirmButton()
                 }
@@ -102,4 +128,88 @@ internal fun AppDialog(
         }
     } else AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton,
         dismissButton = dismissButton, title = title, text = text, containerColor = containerColor)
+}
+
+@Composable
+internal fun AppDatePicker(date: LocalDate, onDismiss: () -> Unit, onSelect: (LocalDate) -> Unit) {
+    var day by rememberSaveable(date) { mutableLongStateOf(date.toEpochDay()) }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择日期") },
+        text = {
+            // Match the Chinese UI even when Android's system locale uses long month names.
+            val current = LocalConfiguration.current
+            val chinese = remember(current) { Configuration(current).apply { setLocale(Locale.SIMPLIFIED_CHINESE) } }
+            CompositionLocalProvider(LocalConfiguration provides chinese) {
+                MochiDatePicker(
+                    date = MochiDate.ofEpochDay(day),
+                    onDateChange = { day = it.epochDay },
+                    modifier = Modifier.fillMaxWidth(),
+                    max = MochiDate.today()
+                )
+            }
+        },
+        dismissButton = { AppTextButton(onDismiss) { Text("取消") } },
+        confirmButton = { AppTextButton({ onSelect(LocalDate.ofEpochDay(day)) }) { Text("确定") } }
+    )
+}
+
+/** Full-screen tools share the same safe edges as the main routes. The title bar owns the top inset. */
+@Composable
+internal fun ToolPage(
+    dismiss: () -> Unit,
+    title: String,
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+    )) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        val dark = LocalDark.current
+        SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let {
+                androidx.core.view.WindowCompat.getInsetsController(it, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
+        Column(Modifier.fillMaxSize().background(WeColors.ChatBg)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+            WeTopBar(title, onBack = dismiss, right = actions)
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppRefreshList(
+    modifier: Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    onRefresh: (suspend () -> Unit)?,
+    content: LazyListScope.() -> Unit
+) {
+    val state = rememberLazyListState()
+    if (useMochi) {
+        val overscroll = rememberMochiOverscrollEffect()
+        val refresh = rememberMochiRefreshState(overscroll, state, onRefresh)
+        Box(modifier) {
+            LazyColumn(Modifier.fillMaxSize().mochiRefreshHold(refresh), state = state,
+                overscrollEffect = overscroll, contentPadding = contentPadding, content = content)
+            if (onRefresh != null) MochiRefreshIndicator(refresh, Modifier.align(Alignment.TopCenter))
+        }
+    } else if (onRefresh != null) {
+        val scope = rememberCoroutineScope()
+        var refreshing by remember { mutableStateOf(false) }
+        PullToRefreshBox(refreshing, {
+            if (!refreshing) scope.launch {
+                refreshing = true
+                try { onRefresh() } finally { refreshing = false }
+            }
+        }, modifier) {
+            LazyColumn(Modifier.fillMaxSize(), state, contentPadding, content = content)
+        }
+    } else LazyColumn(modifier, state, contentPadding, content = content)
 }

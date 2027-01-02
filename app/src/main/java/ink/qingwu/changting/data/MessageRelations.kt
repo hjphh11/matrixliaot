@@ -43,6 +43,7 @@ internal fun Message.replacement(text: String) = buildJsonObject {
     val updated = buildJsonObject {
         put("msgtype", "m.$kind")
         put("body", text)
+        putMarkdown(text)
         if (kind == "image") {
             put("url", mediaUrl)
             put("filename", filename ?: "image")

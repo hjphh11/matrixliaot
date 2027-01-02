@@ -58,7 +58,14 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
             }
         }
     }
-    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable(enabled = !busy, role = Role.Button,
+    if (useMochi) ui.feice.mochi.list.MochiListRow(
+        title = if (room == null) "头像" else "群头像",
+        trailing = {
+            WeAvatar(if (room == null) session.avatarUrl else room.avatarUrl,
+                room?.name ?: session.displayName ?: "我", 44.dp)
+        },
+        enabled = !busy, loading = busy, chevron = true, onClick = { picker.launch("image/*") }
+    ) else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).clickable(enabled = !busy, role = Role.Button,
         onClickLabel = "更换头像") { picker.launch("image/*") }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (room == null) "头像" else "群头像", Modifier.weight(1f), fontSize = 16.sp)
@@ -93,8 +100,6 @@ internal fun EditableAvatar(session: Session, room: RoomSummary? = null) {
                         drawContext.canvas.nativeCanvas.drawBitmap(bitmap, crop, android.graphics.RectF(0f, 0f, size.width, size.height),
                             android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("双指缩放，拖动调整头像位置", color = WeColors.TextSecondary)
                 }
             },
             dismissButton = { AppTextButton(enabled = !busy, onClick = { preview = null }) { Text("取消") } },

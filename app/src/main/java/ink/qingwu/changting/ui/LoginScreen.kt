@@ -57,7 +57,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ink.qingwu.changting.data.MatrixDiscovery
 import kotlinx.coroutines.launch
 
 @Composable
@@ -107,7 +106,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                 .widthIn(max = 480.dp)
                 .fillMaxSize()
                 .verticalScroll(scroll)
-                .padding(horizontal = 22.dp)
+                .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(20.dp))
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -119,8 +118,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("长亭", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = WeColors.TextPrimary)
-                Spacer(Modifier.height(4.dp))
-                Text("使用 Matrix 账号登录", fontSize = 13.sp, color = WeColors.TextSecondary)
             }
             Spacer(Modifier.height(16.dp))
 
@@ -132,9 +129,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                 MochiTextField(user, { user = it; error = null }, Modifier.fillMaxWidth(),
                     placeholder = "用户名或完整 Matrix ID", enabled = !loading,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next))
-                if (MatrixDiscovery.looksLikeUserId(user)) {
-                    Text("服务器自动取自 ${user.substringAfter(':')}", color = WeColors.TextSecondary, fontSize = 13.sp)
-                }
                 Spacer(Modifier.height(12.dp))
                 MochiTextField(password, { password = it; error = null }, Modifier.fillMaxWidth(),
                     placeholder = "密码", secure = true, enabled = !loading,
@@ -180,12 +174,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                         }
                     )
                 }
-                if (MatrixDiscovery.looksLikeUserId(user)) {
-                    Text(
-                        "完整 Matrix ID：服务器自动取「:」后的域名（${user.substringAfterLast(":")}）",
-                        fontSize = 12.sp, color = WeColors.Link, modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                }
                 WeDivider()
 
                 // 密码
@@ -225,9 +213,9 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
 
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
 
-            AppButton(onClick = submit, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+            AppButton(onClick = submit, enabled = !loading && user.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 if (loading) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AppSpinner(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
@@ -252,11 +240,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                 Text(progress, color = WeColors.Link, fontSize = 12.sp, lineHeight = 17.sp)
             }
 
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "登录时会自动检测 Matrix 服务器版本和媒体接口。",
-                fontSize = 12.sp, color = WeColors.TextHint, lineHeight = 16.sp
-            )
             Spacer(Modifier.height(24.dp))
         }
     }

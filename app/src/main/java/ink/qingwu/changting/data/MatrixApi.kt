@@ -293,6 +293,53 @@ class MatrixApi(
 
     // ---------------------------------------------------------------- 发消息 / 状态
 
+    internal fun backupVersion(): JsonObject? {
+        val raw = send("GET", cs("/room_keys/version"))
+        if (raw.code == 404 && errorFrom(raw).errcode == "M_NOT_FOUND") return null
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        return Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
+    internal fun backupKeys(version: String, upload: String? = null): JsonObject {
+        val raw = send(if (upload == null) "GET" else "PUT", cs("/room_keys/keys?version=${enc(version)}"), upload)
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        return Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
+    internal fun uploadIdentity(keys: JsonObject, password: String) {
+        val url = cs("/keys/device_signing/upload")
+        var raw = send("POST", url, keys.toString())
+        if (raw.code == 401) {
+            val challenge = Json.parseToJsonElement(String(raw.bytes)).jsonObject
+            check(challenge.arr("flows").orEmpty().any {
+                it.objOrNull()?.arr("stages")?.map { stage -> stage.strOrNull() } == listOf("m.login.password")
+            }) { "服务器不支持密码验证，请先在其他客户端设置身份" }
+            val auth = buildJsonObject {
+                put("type", "m.login.password")
+                put("session", requireNotNull(challenge.str("session")))
+                put("identifier", buildJsonObject {
+                    put("type", "m.id.user")
+                    put("user", checkNotNull(session).userId)
+                })
+                put("password", password)
+            }
+            raw = send("POST", url, JsonObject(keys + ("auth" to auth)).toString())
+        }
+        if (raw.code !in 200..299) throw errorFrom(raw)
+    }
+
+    internal fun loginDevices(): JsonArray {
+        val raw = send("GET", cs("/devices"))
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        return requireNotNull(Json.parseToJsonElement(String(raw.bytes)).jsonObject.arr("devices"))
+    }
+
+    internal fun uploadSignatures(body: String): String {
+        val response = keyRequest("/keys/signatures/upload", body, false)
+        check(Json.parseToJsonElement(response).jsonObject.obj("failures").isNullOrEmpty())
+        return response
+    }
+
     internal fun keyRequest(path: String, body: String, put: Boolean): String {
         val raw = send(if (put) "PUT" else "POST", cs(path), jsonBody = body)
         if (raw.code !in 200..299) throw errorFrom(raw)
@@ -307,8 +354,8 @@ class MatrixApi(
         Json.parseToJsonElement(String(raw.bytes)).jsonObject
     }
 
-    suspend fun sendMessage(roomId: String, txnId: String, content: JsonObject, encrypted: Boolean = false): String = withContext(Dispatchers.IO) {
-        val type = if (encrypted) "m.room.encrypted" else "m.room.message"
+    suspend fun sendMessage(roomId: String, txnId: String, content: JsonObject, encrypted: Boolean = false, eventType: String = "m.room.message"): String = withContext(Dispatchers.IO) {
+        val type = if (encrypted) "m.room.encrypted" else enc(eventType)
         val url = cs("/rooms/${enc(roomId)}/send/$type/${enc(txnId)}")
         val raw = send("PUT", url, jsonBody = content.toString())
         if (raw.code !in 200..299) throw errorFrom(raw)

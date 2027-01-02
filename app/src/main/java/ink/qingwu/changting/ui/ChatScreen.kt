@@ -9,7 +9,18 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import ink.qingwu.changting.data.SavedItem
 import androidx.core.content.FileProvider
 import java.io.File
-import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.MochiComposerBar
+import ui.feice.mochi.basic.MochiTabRow
+import ui.feice.mochi.basic.MochiToastHost
+import ui.feice.mochi.basic.rememberMochiToastState
+import kotlinx.collections.immutable.persistentListOf
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.focus.focusProperties
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -72,8 +83,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Mood
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -237,10 +248,15 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         }
     }
     val context = LocalContext.current
+    val toast = rememberMochiToastState()
+    val mochi = useMochi
+    fun notifyUser(message: String) {
+        if (mochi) toast.show(message) else Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
     val feedback by repo.actionMessage.collectAsStateWithLifecycle()
     LaunchedEffect(feedback) {
         feedback?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            notifyUser(it)
             repo.actionMessage.compareAndSet(it, null)
         }
     }
@@ -252,7 +268,6 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     var savedPicker by rememberSaveable(roomId) { mutableStateOf(false) }
     var cameraPath by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
     var documentUrl by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
-    fun notifyUser(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val file = cameraPath?.let { File(it) }
         cameraPath = null
@@ -262,6 +277,21 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                 reply = null
             } else file.delete()
         }
+    }
+    fun takePhoto() {
+        try {
+            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File.createTempFile("photo_", ".jpg", dir)
+            cameraPath = file.absolutePath
+            camera.launch(FileProvider.getUriForFile(context, context.packageName + ".updates", file))
+        } catch (_: Exception) {
+            cameraPath?.let { File(it).delete() }
+            cameraPath = null
+            notifyUser("无法打开系统相机")
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) takePhoto() else notifyUser("未获得相机权限，无法拍照")
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) { repo.sendFile(roomId, uri, reply); reply = null }
@@ -283,11 +313,8 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             catch (e: Exception) { notifyUser(e.message ?: "发送失败") }
         }
     }
-    if (savedPicker) Dialog({ savedPicker = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
-            WeTopBar("发送收藏", onBack = { savedPicker = false })
-            FavoritesPage(send = ::sendItem)
-        }
+    if (savedPicker) ToolPage({ savedPicker = false }, "发送收藏") {
+        FavoritesPage(send = ::sendItem)
     }
     var selection by remember(roomId) { mutableStateOf(emptySet<String>()) }
     val selecting = selection.isNotEmpty()
@@ -331,17 +358,14 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
             wideActions = !selecting,
-            title = if (selecting) "已选择 ${selection.size} 条" else title,
+            title = if (selecting) "已选择 ${selection.size} 条" else if (room?.encrypted == true) "🔒 $title" else title,
             subtitle = if (selecting) null else subtitle,
             onBack = { if (selecting) selection = emptySet() else onBack() },
             right = {
                 if (selecting) AppTextButton(onClick = { selection = emptySet() }) { Text("取消") }
                 else {
                     SearchToggle(false) { focus.clearFocus(); panel = 0; search = true }
-                    Box(
-                        Modifier.size(48.dp).clickable { onOpenInfo(roomId) },
-                        contentAlignment = Alignment.Center
-                    ) {
+                    AppIconButton({ onOpenInfo(roomId) }) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
                             contentDescription = "聊天信息",
@@ -356,12 +380,6 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         if (room == null) {
             EmptyState("聊天不存在", "可能已被退出或删除", Modifier.weight(1f))
         } else {
-            if (room.encrypted) {
-                Banner(
-                    "端到端加密 · 尚未验证设备身份",
-                    WeColors.WarnBg, WeColors.WarnText
-                )
-            }
             if (isGroup && pinned.isNotEmpty()) PinStrip(roomId, pinned, byId, revision) { jump = it to it }
             if (jump != null && highlight == null) {
                 AppTextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
@@ -382,12 +400,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             ) {
                 if (items.isEmpty() && roomId in messagesMap && !room.encrypted) {
                     item {
-                        Box(Modifier.fillParentMaxHeight(0.65f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(
-                                if (room.isDirect) "发条消息，和对方打个招呼吧" else "暂时没有消息",
-                                color = WeColors.TextSecondary, fontSize = 14.sp
-                            )
-                        }
+                        EmptyState("暂时没有消息", null, Modifier.fillParentMaxHeight())
                     }
                 }
                 items(
@@ -426,8 +439,6 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                                         panel = 0
                                         voice = false
                                         historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
-                                    } else if (action == "拍一拍") {
-                                        repo.sendText(roomId, "拍了拍「${m.senderName.ifBlank { m.sender }}」", mentions = setOf(m.sender))
                                     } else if (action == "收藏" || action == "添加表情") {
                                         historyScope.launch {
                                             try {
@@ -524,6 +535,30 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     val target = quoteFor(roomId, id, byId[id], null, revision)
                     ReplyBar(target ?: Quote("回复", "正在读取原消息…")) { reply = null }
                 }
+                val token = draft.substringAfterLast(' ').substringAfterLast('\n')
+                if (isGroup && !voice && panel == 0 && token.startsWith("@") && token.length <= 64) {
+                    val members by repo.roomMembers.collectAsStateWithLifecycle()
+                    LaunchedEffect(roomId) {
+                        if (members[roomId] == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            repo.loadRoomMembers(roomId)
+                        }
+                    }
+                    val matches = members[roomId].orEmpty().filter {
+                        it.userId != selfId && (it.displayName.contains(token.drop(1), true) || it.userId.contains(token, true))
+                    }
+                    if (matches.isNotEmpty()) LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = 156.dp).background(WeColors.ListBg)
+                    ) {
+                        items(matches, key = { it.userId }) { member ->
+                            val name = member.displayName.ifBlank { member.userId.removePrefix("@") }
+                            DetailRow(name, member.userId) {
+                                val label = if (matches.count { it.displayName == name } > 1) member.userId else "@$name"
+                                draft = draft.dropLast(token.length) + label + " "
+                                mentions = ArrayList(mentions + listOf(label, member.userId))
+                            }
+                        }
+                    }
+                }
                 InputBar(
                     inputFocus = inputFocus,
                     voice = voice,
@@ -538,6 +573,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     draft = draft,
                     onDraft = { v ->
                         draft = v
+                        if (mentions.isNotEmpty()) mentions = ArrayList(mentions.chunked(2).filter { it[0] in v }.flatten())
                         if (v.isNotEmpty()) repo.notifyTyping(roomId)
                     },
                     panel = panel,
@@ -553,7 +589,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     onSend = {
                         val text = draft.trim()
                         if (text.isNotEmpty()) {
-                            val ids = mentions.chunked(2).filter { it.size == 2 && it[0] in text }.map { it[1] }.toSet()
+                            val ids = mentions.chunked(2).filter { it.size == 2 && (text.endsWith(it[0]) || it[0] + " " in text || it[0] + "\n" in text) }.map { it[1] }.toSet()
                             repo.sendText(roomId, text, reply, ids)
                             mentions = arrayListOf()
                             reply = null
@@ -571,20 +607,14 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     })
                     2 -> PlusPanel(
                         image = { panel = 0; picker.launch("image/*") },
+                        video = { panel = 0; files.launch(arrayOf("video/*")) },
                         file = { panel = 0; files.launch(arrayOf("*/*")) },
                         favorite = { panel = 0; savedPicker = true },
                         camera = {
                             panel = 0
-                            try {
-                                val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-                                val file = File.createTempFile("photo_", ".jpg", dir)
-                                cameraPath = file.absolutePath
-                                camera.launch(FileProvider.getUriForFile(context, context.packageName + ".updates", file))
-                            } catch (_: Exception) {
-                                cameraPath?.let { File(it).delete() }
-                                cameraPath = null
-                                notifyUser("无法打开系统相机")
-                            }
+                            if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                takePhoto()
+                            } else cameraPermission.launch(Manifest.permission.CAMERA)
                         }
                     )
                 }
@@ -592,6 +622,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         }
     }
 
+    if (mochi) MochiToastHost(toast)
     forward?.let { batch ->
         ForwardDialog(batch, merged) { done ->
             forward = null
@@ -643,9 +674,9 @@ private fun MessageRow(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .background(if (highlighted) Color(0x66FFCB42) else if (selected) Color(0x2407C160) else Color.Transparent)
+            .background(if (highlighted) Color(0x66FFCB42) else if (selected) WeColors.Action.copy(alpha = .14f) else Color.Transparent)
             .then(if (selecting && m.canForward()) Modifier.clickable { onAction("多选") } else Modifier)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top
     ) {
@@ -656,7 +687,7 @@ private fun MessageRow(
             WeAvatar(url = avatarUrl, name = m.senderName, size = 40.dp,
                 modifier = if (selecting) Modifier else Modifier.combinedClickable(
                     onLongClickLabel = "提及", onLongClick = { onAction("提及") },
-                    onDoubleClick = { onAction("拍一拍") }, onClick = {}
+                    onClick = {}
                 ))
             Spacer(Modifier.width(8.dp))
         }
@@ -664,11 +695,12 @@ private fun MessageRow(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             modifier = Modifier.weight(1f, fill = selecting && mine).widthIn(max = 320.dp)
         ) {
-            if (showName) {
+            val mentioned = !mine && LocalRepo.current.session.value?.userId in m.mentionIds
+            if (showName || mentioned) {
                 Text(
-                    text = m.senderName,
-                    fontSize = 12.sp,
-                    color = WeColors.TextSecondary,
+                    text = if (mentioned) "${m.senderName}  @了你" else m.senderName,
+                    fontSize = if (mentioned) 14.sp else 12.sp,
+                    color = if (mentioned) WeColors.ErrorText else WeColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 2.dp, bottom = 3.dp)
@@ -696,7 +728,7 @@ private fun MessageRow(
                 FlowRow(horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     reactions.forEach { (key, count) ->
                         Box(
-                            Modifier.padding(end = 4.dp).clip(RoundedCornerShape(4.dp))
+                            Modifier.padding(end = 4.dp).clip(RoundedCornerShape(12.dp))
                                 .background(WeColors.ListBg).padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(if (count > 1) "$key $count" else key, fontSize = 12.sp, color = WeColors.TextSecondary)
@@ -733,7 +765,7 @@ internal fun ImageBubble(m: Message) {
     val wDp = 168.dp
     val hDp = (168f / ratio).dp
     Box(
-        Modifier.size(wDp, hDp).clip(RoundedCornerShape(6.dp)).background(WeColors.Divider),
+        Modifier.size(wDp, hDp).clip(RoundedCornerShape(if (useMochi) 16.dp else 6.dp)).background(WeColors.Divider),
         contentAlignment = Alignment.Center
     ) {
         MatrixImage(
@@ -761,26 +793,44 @@ private fun InputBar(
     onFocus: () -> Unit,
     onSend: () -> Unit
 ) {
+    if (useMochi && !voice) {
+        MochiComposerBar(
+            value = draft, onValueChange = onDraft, onSend = onSend,
+            modifier = Modifier.background(WeColors.BottomBar).focusRequester(inputFocus)
+                .then(if (panel == 0) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars)),
+            placeholder = "发消息", maxLines = 5,
+            colors = ui.feice.mochi.basic.MochiComposerBarDefaults.colors(
+                platterContainer = if (LocalDark.current) WeColors.ActionSurface else WeColors.ChatBg,
+                placeholder = WeColors.TextSecondary),
+            trayExpanded = panel != 0,
+            onTrayExpandedChange = { if (!it) onFocus() },
+            leadingButton = {
+                Row(Modifier.focusProperties { canFocus = false }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ComposerButton({ onTogglePanel(2) }) {
+                        Icon(Icons.Outlined.AddCircleOutline, "更多", tint = if (panel == 2) WeColors.Action else WeColors.TextPrimary)
+                    }
+                    ComposerButton({ onTogglePanel(1) }) {
+                        Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
+                            if (panel == 1) "切换键盘" else "表情")
+                    }
+                }
+            },
+            secondaryAction = { ComposerButton(toggleVoice) { Icon(Icons.Outlined.VolumeUp, "语音输入") } }
+        )
+        return
+    }
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).then(if (panel == 0) Modifier.navigationBarsPadding() else Modifier)) {
-        HorizontalDivider(thickness = 0.6.dp, color = WeColors.Divider)
+        WeDivider()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.Bottom
+            verticalAlignment = Alignment.CenterVertically
         ) {
             ComposerButton(toggleVoice) {
                 Icon(if (voice) Icons.Outlined.Keyboard else Icons.Outlined.VolumeUp,
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
             if (voice) VoiceButton(Modifier.weight(1f), transcript, onVoice)
-            else if (useMochi) {
-                MochiTextField(
-                    value = draft, onValueChange = onDraft, modifier = Modifier.weight(1f).focusRequester(inputFocus),
-                    placeholder = if (panel == 0) "发消息" else "", singleLine = false, maxLines = 5,
-                    onFocusChange = { if (it) onFocus() }, clearButton = false,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() })
-                )
-            } else BasicTextField(
+            else BasicTextField(
                 value = draft,
                 onValueChange = onDraft,
                 modifier = Modifier
@@ -854,13 +904,17 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
             "星星 月亮 太阳 花 好运 西瓜 咖啡 啤酒 音乐 相机 成功 错误 问号 感叹 满分 玫瑰花").split(" ")
     }
     val groups = listOf(EMOJIS, favorites, EMOJIS.subList(34, 43), EMOJIS.drop(43))
-    val labels = listOf("所有表情", "收藏 · 长按表情添加或移除", "手势", "生活")
+    val labels = listOf("所有表情", "收藏", "手势", "生活")
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             AppIconButton({ search = !search; query = "" }) {
                 Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
             }
-            repeat(5) { index ->
+            if (useMochi) MochiTabRow(
+                tabs = persistentListOf("全部", "收藏", "手势", "生活", "贴纸"),
+                selectedIndex = category, onSelect = { category = it; search = false; query = "" },
+                modifier = Modifier.weight(1f), scrollable = true
+            ) else repeat(5) { index ->
                 Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
                     .background(if (!search && category == index) WeColors.Divider else Color.Transparent)
                     .clickable { category = index; search = false; query = "" }, contentAlignment = Alignment.Center) {
@@ -875,13 +929,12 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
             AppIconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
         }
         if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
-        Spacer(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp).width(42.dp).height(4.dp)
-            .background(WeColors.Divider, CircleShape))
+        WeDivider()
         val visibleCategory = category
         key(visibleCategory, search, query) {
             val cell = (44f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
             if (visibleCategory == 4 && !search) StickerPanel(send)
-            else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(if (search) 156.dp else 258.dp),
+            else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(minOf(if (search) 156.dp else 258.dp, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .38f)),
                 contentPadding = PaddingValues(horizontal = 8.dp)) {
                 fun section(title: String, list: List<String>) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -915,21 +968,25 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
 }
 
 @Composable
-private fun PlusPanel(image: () -> Unit, camera: () -> Unit, file: () -> Unit, favorite: () -> Unit) {
+private fun PlusPanel(image: () -> Unit, video: () -> Unit, camera: () -> Unit, file: () -> Unit, favorite: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding().padding(vertical = 16.dp)) {
         listOf(
             Triple("图片", Icons.Outlined.Image, image),
+            Triple("视频", androidx.compose.material.icons.Icons.Outlined.Videocam, video),
             Triple("拍照", Icons.Outlined.PhotoCamera, camera),
             Triple("文件", Icons.Outlined.InsertDriveFile, file),
             Triple("收藏", Icons.Outlined.StarOutline, favorite)
         ).forEach { (label, icon, action) ->
-            Column(Modifier.weight(1f).clickable(onClick = action), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(WeColors.InputBg),
+            Column(Modifier.weight(1f).then(if (useMochi) Modifier else Modifier.clickable(onClick = action)), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (useMochi) ui.feice.mochi.basic.MochiIconButton(action, Modifier.size(48.dp),
+                    style = ui.feice.mochi.basic.MochiButtonStyle.Tonal) {
+                    Icon(icon, label, Modifier.size(24.dp), tint = WeColors.Action)
+                } else Box(Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(WeColors.InputBg),
                     contentAlignment = Alignment.Center) {
                     Icon(icon, null, Modifier.size(26.dp), tint = WeColors.Action)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(label, fontSize = 13.sp, color = WeColors.TextPrimary)
+                Text(label, modifier = if (useMochi) Modifier.clickable(onClick = action) else Modifier, fontSize = 13.sp, color = WeColors.TextPrimary)
             }
         }
     }
@@ -958,7 +1015,7 @@ private fun ImagePreviewDialog(url: String, onDismiss: () -> Unit) {
         if (it != null) save(it)
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding(), contentAlignment = Alignment.Center) {
             MatrixImage(
                 url = url, thumbPx = null,
                 modifier = Modifier.fillMaxSize()

@@ -7,6 +7,10 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Rect
 import ui.feice.mochi.basic.MochiEditMenuItem
+import ui.feice.mochi.basic.MochiComposerReplyBanner
+import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.list.MochiListRow
+import ink.qingwu.changting.util.TimeFormat
 import ui.feice.mochi.basic.MochiEditMenu
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiMessageBubble
@@ -63,6 +67,16 @@ internal fun quoteFor(room: String, id: String?, local: Message?, fallback: Quot
 }
 
 @Composable
+private fun quoteText(body: String): String {
+    val preview by produceState(body, body) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            styledMessage(body, null).text
+        }
+    }
+    return preview
+}
+
+@Composable
 private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
     Row(modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = .055f))
         .height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
@@ -73,7 +87,7 @@ private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(quote.author, color = WeColors.Action, fontWeight = FontWeight.Medium,
                 fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(quote.text, color = WeColors.TextPrimary, fontSize = 13.sp, lineHeight = 18.sp,
+            Text(quoteText(quote.text), color = WeColors.TextPrimary, fontSize = 13.sp, lineHeight = 18.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -81,7 +95,12 @@ private fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun ReplyBar(quote: Quote, close: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+    if (useMochi && quote.image == null) {
+        MochiComposerReplyBanner(quote.author, quoteText(quote.text), close,
+            Modifier.background(WeColors.BottomBar).padding(horizontal = 16.dp, vertical = 8.dp))
+        return
+    }
+    Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         QuotePreview(quote, Modifier.weight(1f))
         AppIconButton(onClick = close) { Icon(Icons.Outlined.Close, "取消引用", tint = WeColors.TextSecondary) }
@@ -91,11 +110,24 @@ internal fun ReplyBar(quote: Quote, close: () -> Unit) {
 @Composable
 internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: String?, selecting: Boolean, jump: () -> Unit, action: (String) -> Unit, image: (String) -> Unit) {
     var menu by remember(m.eventId) { mutableStateOf(false) }
+    var showSecurity by remember(m.eventId) { mutableStateOf(false) }
+    if (showSecurity) AppDialog({ showSecurity = false }, title = { Text("端到端加密") },
+        text = { Text("解密时的身份检查结果\n${m.shield}") },
+        confirmButton = { AppTextButton({ showSecurity = false }) { Text("关闭") } })
+    fun selectAction(label: String) {
+        when (label) {
+            "加密详情" -> showSecurity = true
+            "保存视频" -> action("保存文件")
+            else -> action(label)
+        }
+    }
     val photo = m.kind == "image"
     val caption = photo && m.filename != null && m.body != m.filename
     val anchor = remember(m.eventId) { mutableStateOf(Rect.Zero) }
     val hold = { if (!selecting) menu = true }
     val framed = !photo || caption
+    var video by remember(m.eventId) { mutableStateOf(false) }
+    if (video) VideoPreview(m, { action("保存文件") }, { video = false })
     var detail by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     val play = if (m.kind == "audio") rememberVoicePlayer { playing = it } else null
@@ -109,7 +141,8 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                     when {
                         selecting -> action("多选")
                         photo -> m.mediaUrl?.let(image)
-                        m.kind in setOf("file", "video") -> action("保存文件")
+                        m.kind == "video" -> video = true
+                        m.kind == "file" -> action("保存文件")
                         m.bundle != null -> detail = true
                         m.kind == "audio" -> m.mediaUrl?.let { play?.invoke(it) }
                     }
@@ -121,7 +154,6 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                 else if (m.bundle != null) {
                     Text("聊天记录", fontWeight = FontWeight.Medium, fontSize = 16.sp)
                     Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text("查看合并消息 ›", color = LocalContentColor.current, fontSize = 12.sp)
                 } else if (!photo || caption) {
                     val text = when (m.kind) {
                         "encrypted" -> "🔒 暂无此消息的解密密钥"
@@ -129,18 +161,33 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                         "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
                         else -> m.body.ifBlank { "[空消息]" }
                     }
-                    Text(text, fontSize = 16.sp, lineHeight = 22.sp)
+                    if (m.kind == "video" || m.kind == "file") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val movie = m.kind == "video"
+                            Icon(if (movie) Icons.Outlined.PlayCircle else Icons.Outlined.InsertDriveFile,
+                                if (movie) "播放视频" else "保存文件", Modifier.size(36.dp))
+                            Column(Modifier.weight(1f, fill = false)) {
+                                Text(m.filename ?: m.body, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    fontSize = 16.sp, lineHeight = 21.sp)
+                                val size = TimeFormat.fileSize(m.size)
+                                Text(listOf(if (movie) "视频" else "文件", size).filter { it.isNotBlank() }.joinToString(" · "),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    } else if (m.kind in setOf("text", "notice", "emote") || caption) {
+                        RichMessage(text, m.html)
+                    } else Text(text, fontSize = 16.sp, lineHeight = 22.sp)
                 }
             }
         }
         if (quote != null) {
-            Spacer(Modifier.height(5.dp))
-            Row(Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(.075f))
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.clip(RoundedCornerShape(12.dp)).background(WeColors.ActionSurface)
                 .combinedClickable(onLongClick = hold, onClickLabel = "跳转到原消息",
                     onClick = { if (selecting) action("多选") else jump() })
-                .padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 quote.image?.let { MatrixImage(it, Modifier.size(32.dp).padding(end = 4.dp), thumbPx = 240) }
-                Text("${quote.author}：${quote.text}", fontSize = 13.sp, lineHeight = 19.sp,
+                Text("${quote.author}：${quoteText(quote.text)}", fontSize = 13.sp, lineHeight = 19.sp,
                     color = WeColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -149,6 +196,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
             val options = buildList {
                 if (sent && !m.redacted && m.kind != "encrypted" && (m.canForward() || m.mediaUrl != null)) {
                     add("收藏" to Icons.Outlined.StarOutline)
+                    if (m.kind == "video") add("保存视频" to Icons.Outlined.Download)
                     if (photo) add("添加表情" to Icons.Outlined.Mood)
                 }
                 if (m.canForward()) add("转发" to Icons.AutoMirrored.Outlined.Forward)
@@ -158,6 +206,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                 if (m.canForward()) add("多选" to Icons.Outlined.Checklist)
                 if (sent && m.kind != "encrypted") add("引用" to Icons.Outlined.FormatQuote)
                 if (sent && pinLabel != null) add(pinLabel to Icons.Outlined.PushPin)
+                if (m.shield != null) add("加密详情" to Icons.Outlined.Lock)
                 if (mine && sent) add("撤回" to Icons.AutoMirrored.Outlined.Undo)
             }
             val columns = if (options.size == 5 && options.last().first == "引用") 4 else minOf(5, options.size)
@@ -166,7 +215,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                     MochiEditMenuItem(label, icon = { tint -> Icon(icon, null, tint = tint) },
                         destructive = label == "删除" || label == "撤回") {
                         menu = false
-                        action(label)
+                        selectAction(label)
                     }
                 }.toImmutableList())
             } else DropdownMenu(true, { menu = false }, modifier = Modifier.width((columns * 58).dp),
@@ -177,7 +226,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                         row.forEach { (label, icon) ->
                             Column(Modifier.weight(1f).clickable {
                                 menu = false
-                                action(label)
+                                selectAction(label)
                             }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.height(4.dp))
@@ -225,19 +274,29 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.
     }, text = {
         Column {
             if (recipient == null) {
-                Row {
+                if (useMochi) ui.feice.mochi.basic.MochiSegmentedControl(
+                    selectedIndex = if (people) 0 else 1, onSelect = { people = it == 0 },
+                    items = kotlinx.collections.immutable.persistentListOf("联系人", "聊天室"),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                ) else Row {
                     listOf("联系人", "聊天室").forEachIndexed { i, label ->
                         AppTextButton(onClick = { people = i == 0 }, modifier = Modifier.weight(1f)) {
                             Text(label, color = if (people == (i == 0)) WeColors.Action else WeColors.TextSecondary)
                         }
                     }
                 }
-                if (useMochi) SearchField(query, "搜索名称或 ID") { query = it }
+                if (useMochi) ui.feice.mochi.basic.MochiSearchBar(query, { query = it },
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp), placeholder = "搜索名称或 ID",
+                    onCancel = { query = "" })
                 else OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索名称或 ID") })
                 if (choices.isEmpty()) Text("暂无匹配对象", Modifier.padding(16.dp))
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     items(choices) { item ->
-                        Row(Modifier.fillMaxWidth().clickable { target = item }.padding(vertical = 10.dp),
+                        if (useMochi) MochiListRow(
+                            title = item.name, subtitle = item.id, onClick = { target = item },
+                            leading = { WeAvatar(item.avatar, item.name, 40.dp) },
+                            leadingSize = 40.dp, leadingStyle = MochiListLeadingStyle.Tile
+                        ) else Row(Modifier.fillMaxWidth().clickable { target = item }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             WeAvatar(url = item.avatar, name = item.name, size = 38.dp)
                             Column(Modifier.padding(start = 10.dp)) {
@@ -358,7 +417,7 @@ private fun BubbleFrame(mine: Boolean, framed: Boolean, modifier: Modifier, cont
             CompositionLocalProvider(LocalContentColor provides colors.content, content = content)
         }
     } else {
-        val background = if (!framed) Color.Transparent else if (mine) Color(0xFF95EC69) else Color.White
+        val background = if (!framed) Color.Transparent else if (mine) WeColors.OriginalOutgoing else WeColors.ListBg
         Box(Modifier.clip(RoundedCornerShape(6.dp)).background(background).then(modifier)
             .padding(if (framed) PaddingValues(horizontal = 12.dp, vertical = 9.dp) else PaddingValues(0.dp))) {
             content()

@@ -2,7 +2,13 @@ package ink.qingwu.changting.ui
 
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListLeadingStyle
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import ink.qingwu.changting.data.RoomAccess
 import ink.qingwu.changting.data.Member
@@ -126,7 +132,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     if (searchHistory) HistorySearch(roomId, { searchHistory = false }) { locate(it.eventId) }
     if (encrypt) AppDialog(onDismissRequest = { if (!changing) encrypt = false },
         title = { Text("启用端到端加密？") },
-        text = { Text("开启后无法关闭，仅保护以后的消息。未验证的成员设备也可收到密钥。此版本不支持密钥备份，退出登录或换机可能无法再读取历史消息。") },
+        text = { Text("开启后无法关闭，仅保护以后的消息。未验证的成员设备也可收到密钥。退出登录或换机前，请在安全与隐私中导出房间密钥。") },
         confirmButton = { AppTextButton(enabled = !changing, onClick = {
             changing = true
             scope.launch {
@@ -160,24 +166,48 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         }
         if (searchMembers) SearchField(query, "搜索成员昵称或 Matrix ID") { query = it }
         leaveError?.let { Banner(it, WeColors.ErrorBg, WeColors.ErrorText) }
-        val columns = if (LocalFontSize.current > 100 || useMochi) 4 else 5
-        LazyColumn(Modifier.fillMaxSize(), state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
+        val available = LocalConfiguration.current.screenWidthDp - 48
+        val columns = (available / (76 * LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(2, 6)
+        val mochi = useMochi
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding().imePadding(), contentPadding = PaddingValues(vertical = 12.dp),
+            state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
             if (accessError != null) item {
                 AppTextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
             }
-            if (loading && members.isEmpty()) item { Text("正在加载成员…", Modifier.padding(16.dp)) }
+            if (loading && members.isEmpty()) item {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { AppSpinner() }
+            }
             if (memberError != null) item { AppTextButton({ attempt++ }) { Text("成员加载失败，点击重试") } }
-            if (visible.isEmpty() && query.isNotBlank()) item { Text("未找到成员", Modifier.padding(16.dp)) }
+            if (visible.isEmpty() && query.isNotBlank()) item {
+                EmptyState("未找到成员", null, Modifier.fillParentMaxHeight())
+            }
+            if (mochi && allMembers) {
+                items(visible, key = { it.userId }) { m ->
+                    val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
+                    MochiListRow(name, subtitle = m.userId, onClick = { person = m },
+                        value = rights?.role(m.userId)?.takeUnless { it == "成员" },
+                        leading = {
+                            WeAvatar(if (m.userId == self) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl, name, 44.dp)
+                        }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 44.dp,
+                        modifier = Modifier.background(WeColors.ListBg))
+                    WeDivider(72.dp)
+                }
+                return@LazyColumn
+            }
             items(visible.chunked(columns)) { row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = if (useMochi) 16.dp else 0.dp)
+                    .then(if (mochi && row.first() == visible.first())
+                        Modifier.clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(WeColors.ListBg).padding(top = 8.dp)
+                    else Modifier)
                     .background(WeColors.ListBg).padding(horizontal = 8.dp, vertical = 8.dp)) {
                     row.forEach { m ->
                         val name = m.displayName.ifBlank { mxidLocalpart(m.userId) }
                         Column(Modifier.weight(1f).clickable { person = m }.padding(horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             WeAvatar(if (m.userId == self) session?.avatarUrl ?: m.avatarUrl else m.avatarUrl, name, 46.dp)
+                            Spacer(Modifier.height(4.dp))
                             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                                color = WeColors.TextSecondary, textAlign = TextAlign.Center)
+                                color = WeColors.TextPrimary, textAlign = TextAlign.Center)
                             rights?.role(m.userId)?.takeUnless { it == "成员" }?.let {
                                 Text(it, color = WeColors.Action, fontSize = 11.sp)
                             }
@@ -188,16 +218,22 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             }
             if (allMembers) return@LazyColumn
             item {
-                AppTextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().padding(horizontal = if (useMochi) 16.dp else 0.dp).background(WeColors.ListBg)) {
+                if (useMochi) MochiListRow(
+                    title = "查看全部成员与搜索", chevron = true,
+                    onClick = { allMembers = true; searchMembers = true },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(WeColors.ListBg)
+                ) else AppTextButton({ allMembers = true; searchMembers = true }, Modifier.fillMaxWidth().background(WeColors.ListBg)) {
                     Text("查看全部成员与搜索  ›", color = WeColors.TextSecondary)
                 }
-                Spacer(Modifier.height(10.dp))
+                SectionGap()
                 SettingsGroup {
                     if (room != null && isGroup) {
                         if (rights?.allowed(self, "m.room.name") == true)
                             EditDetail("群聊名称", room.name) { repo.rename(it, roomId) }
                         else DetailRow("群聊名称", room.name)
                         if (session != null && rights?.allowed(self, "m.room.avatar") == true) EditableAvatar(requireNotNull(session), room)
+                        else if (useMochi) MochiListRow("群头像", trailing = { WeAvatar(room.avatarUrl, room.name, 44.dp) })
                         else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("群头像", Modifier.weight(1f)); WeAvatar(room.avatarUrl, room.name, 44.dp)
                         }
@@ -207,17 +243,19 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                     }
                     SelectionContainer { DetailRow("房间 ID", roomId) }
                 }
-                Spacer(Modifier.height(10.dp))
+                SectionGap()
                 SettingsGroup {
                     BackgroundRow(roomId)
                     DetailRow("查找聊天记录", "") { searchHistory = true }
                     if (room != null) {
-                        Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp),
+                        if (useMochi) MochiListRow("置顶聊天",
+                            trailing = { AppSwitch(room.pinned) { repo.setPinned(roomId, it) } })
+                        else Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(WeColors.ListBg).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text("置顶聊天", Modifier.weight(1f))
                             AppSwitch(room.pinned, { repo.setPinned(roomId, it) })
                         }
-                        if (room.encrypted) DetailRow("端到端加密", "已开启 · 设备未验证")
+                        if (room.encrypted) DetailRow("端到端加密", "已开启")
                         else if (rights?.allowed(self, "m.room.encryption") == true)
                             DetailRow("端到端加密", "开启") { encrypt = true }
                         else DetailRow("端到端加密", "未开启")
@@ -225,17 +263,24 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                 }
             }
             item {
-                Spacer(Modifier.height(8.dp))
+                SectionGap()
                 SettingsGroup {
-                    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp),
+                    if (useMochi) MochiListRow(
+                        title = "聊天记录", subtitle = if (complete) "已保存全部可用记录" else status,
+                        trailing = if (complete) null else ({
+                            AppTextButton({
+                                if (running) status = "已暂停"
+                                running = !running
+                            }) { Text(if (running) "暂停" else if (status == null) "加载全部" else "继续") }
+                        })
+                    ) else Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("聊天记录", fontSize = 15.sp, color = WeColors.TextPrimary)
-                            Text(
+                            if (complete || status != null) Text(
                                 when {
                                     complete -> "已保存服务器可提供的全部历史消息"
-                                    status != null -> status.orEmpty()
-                                    else -> "分批保存到本机，离开此页会暂停"
+                                    else -> status.orEmpty()
                                 }, fontSize = 12.sp, color = WeColors.TextSecondary
                             )
                         }
@@ -250,7 +295,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             }
             if (isGroup && room?.membership == "join") {
                 item {
-                    Spacer(Modifier.height(16.dp))
+                    SectionGap()
                     if (useMochi && !leaving) {
                         MochiListSection(Modifier.padding(horizontal = 16.dp)) {
                             MochiListButton("退出群聊", { confirmLeave = true }, destructive = true, centered = true)
@@ -269,7 +314,6 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                     }
                 }
             }
-            item { Spacer(Modifier.navigationBarsPadding().height(24.dp)) }
         }
     }
 

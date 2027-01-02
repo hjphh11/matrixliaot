@@ -5,6 +5,7 @@ import ui.feice.mochi.list.MochiListSectionHeader
 import ui.feice.mochi.basic.MochiAvatar
 import ui.feice.mochi.basic.MochiHorizontalDivider
 import ui.feice.mochi.basic.MochiBadge
+import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.navigation.MochiTitleBar
 import ui.feice.mochi.navigation.MochiBackButton
 import kotlinx.coroutines.flow.first
@@ -202,7 +203,7 @@ fun WeDivider(indent: Dp = 0.dp) {
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     if (useMochi) {
-        MochiListSectionHeader(text, modifier.padding(horizontal = 16.dp))
+        MochiListSectionHeader(text, modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
         return
     }
     Text(
@@ -215,6 +216,12 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun EmptyState(title: String, subtitle: String?, modifier: Modifier = Modifier) {
+    if (useMochi) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            MochiEmptyState(title, message = subtitle)
+        }
+        return
+    }
     Column(
         modifier = modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,

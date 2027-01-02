@@ -59,11 +59,11 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         }
         return
     }
-    Spacer(Modifier.height(12.dp))
+    SectionGap()
     SettingsGroup {
-        Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(20.dp)) {
+        Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp)) {
             Text("本机数据占用", fontSize = 14.sp, color = WeColors.TextSecondary)
-            Text(formatBytes(usage.totalBytes), fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+            Text(formatBytes(usage.totalBytes), color = WeColors.TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(WeColors.Divider)) {
                 listOf(usage.historyBytes to WeColors.Action, usage.imageBytes to photoColor,
@@ -77,10 +77,16 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
     SettingsGroup {
         var managing by remember { mutableStateOf(false) }
         if (managing) HistoryManager({ managing = false }, onChanged)
-        StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
-        Text("已在本机保存 ${usage.messageCount} 条消息。数据库还包含会话和成员信息。",
-            Modifier.padding(start = 36.dp, end = 16.dp, bottom = 16.dp),
-            fontSize = 13.sp, color = WeColors.TextSecondary)
+        if (useMochi) MochiListRow(
+            title = "聊天数据库", subtitle = usage.messageCount.toString() + " 条消息",
+            value = formatBytes(usage.historyBytes), enabled = !clearing, chevron = true,
+            onClick = { managing = true }, leading = { Spacer(Modifier.size(9.dp).background(WeColors.Action, CircleShape)) }
+        ) else {
+            StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
+            Text("已在本机保存 ${usage.messageCount} 条消息",
+                Modifier.padding(start = 36.dp, end = 16.dp, bottom = 16.dp),
+                fontSize = 13.sp, color = WeColors.TextSecondary)
+        }
     }
     SectionHeader("可清理的缓存")
     SettingsGroup {
@@ -89,10 +95,6 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
         StorageRow("头像", usage.avatarBytes, avatarColor, !clearing) { confirm = MediaKind.AVATAR }
     }
     feedback?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = WeColors.TextPrimary) }
-    Text("图片最多缓存 ${MediaKind.IMAGE.maxMiB} MB，头像最多缓存 ${MediaKind.AVATAR.maxMiB} MB。空间不足时优先移除较早访问的文件。",
-        Modifier.padding(16.dp), fontSize = 13.sp, color = WeColors.TextSecondary)
-    Text("清理缓存会保留聊天记录。退出登录会清除本机记录，退出群聊会移除该群的本机记录。",
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 13.sp, color = WeColors.TextSecondary)
     Spacer(Modifier.height(24.dp))
 
     confirm?.let { kind ->
@@ -125,7 +127,7 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
 private fun StorageRow(title: String, bytes: Long, color: Color, enabled: Boolean = true, clear: (() -> Unit)? = null) {
     if (useMochi) {
         MochiListRow(
-            title = title, value = formatBytes(bytes), leading = { Spacer(Modifier.size(9.dp).background(color, CircleShape)) },
+            title = title, subtitle = formatBytes(bytes), leading = { Spacer(Modifier.size(9.dp).background(color, CircleShape)) },
             trailing = if (clear == null) null else ({
                 AppTextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }
             })

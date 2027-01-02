@@ -3,18 +3,19 @@ package ink.qingwu.changting.ui
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListLeadingStyle
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import java.time.LocalDate
 import java.time.ZoneId
 import ink.qingwu.changting.util.TimeFormat
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -42,12 +43,12 @@ internal fun SearchToggle(open: Boolean, toggle: () -> Unit) {
 @Composable
 internal fun SearchField(value: String, hint: String, change: (String) -> Unit) {
     if (useMochi) {
-        MochiSearchBar(value, change, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        MochiSearchBar(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             placeholder = hint, onCancel = { change("") })
         return
     }
     OutlinedTextField(value, change, singleLine = true, placeholder = { Text(hint, fontSize = 14.sp) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
 }
 
 @Composable
@@ -57,8 +58,9 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
     var category by remember { mutableStateOf("") }
     var date by remember { mutableStateOf<LocalDate?>(null) }
     var matches by remember { mutableStateOf<List<Message>?>(null) }
-    val context = LocalContext.current
+    var picking by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
     val zone = ZoneId.systemDefault()
     val filtering = query.isNotBlank() || category.isNotEmpty() || date != null
     LaunchedEffect(query, category, date) {
@@ -70,9 +72,9 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                 date?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: Long.MAX_VALUE)
         }
     }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(WeColors.ListBg).imePadding()) {
-            Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    ToolPage(dismiss, "查找聊天记录") {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (useMochi) {
                     MochiTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus),
                         placeholder = "搜索", clearButton = false,
@@ -89,30 +91,33 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                     BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
                         textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary),
                         decorationBox = { inner -> if (query.isEmpty()) Text("搜索", color = WeColors.TextHint); inner() })
-                    if (filtering) Icon(Icons.Outlined.Close, "清空", Modifier.size(20.dp).clickable {
+                    if (filtering) Icon(Icons.Outlined.Close, "清空", Modifier.size(48.dp).clickable {
                         query = ""; category = ""; date = null
                     })
                 }
-                AppTextButton(dismiss) { Text("取消", color = WeColors.Link) }
             }
             LaunchedEffect(Unit) { focus.requestFocus() }
             if (!filtering) {
-                Text("搜索指定内容", Modifier.fillMaxWidth().padding(top = 46.dp, bottom = 18.dp),
-                    textAlign = TextAlign.Center, color = WeColors.TextHint, fontSize = 14.sp)
-                listOf("日期", "图片与视频", "文件", "链接", "音乐与音频", "合并记录", "引用").chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        row.forEachIndexed { index, label ->
-                            if (index > 0) VerticalDivider(Modifier.height(16.dp))
-                            AppTextButton(modifier = Modifier.weight(1f), onClick = {
-                                if (label == "日期") {
-                                    val today = LocalDate.now()
-                                    android.app.DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) },
-                                        today.year, today.monthValue - 1, today.dayOfMonth).show()
-                                } else category = label
-                            }) { Text(label, color = WeColors.Link, fontSize = 15.sp) }
+                if (picking) AppDatePicker(LocalDate.now(), { picking = false }) { date = it; picking = false }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SectionHeader("按类型查找")
+                    SettingsGroup {
+                        listOf(
+                            "日期" to Icons.Outlined.DateRange,
+                            "图片与视频" to Icons.Outlined.Collections,
+                            "文件" to Icons.Outlined.InsertDriveFile,
+                            "链接" to Icons.Outlined.Link,
+                            "音乐与音频" to Icons.Outlined.Headphones,
+                            "合并记录" to Icons.Outlined.Forum,
+                            "引用" to Icons.Outlined.FormatQuote
+                        ).forEach { (label, icon) ->
+                            SettingsLink(icon, label, "") {
+                                manager.clearFocus()
+                                if (label == "日期") picking = true else category = label
+                            }
                         }
-                        if (row.size < 3) Spacer(Modifier.weight((3 - row.size).toFloat()))
                     }
+                    SectionGap()
                 }
             } else {
                 Text((date?.toString() ?: category.ifBlank { "本机记录" }) + " · " +
@@ -120,7 +125,16 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                     Modifier.padding(16.dp), color = WeColors.TextHint, fontSize = 13.sp)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     items(matches.orEmpty(), key = { it.eventId }) { m ->
-                        Row(Modifier.fillMaxWidth().clickable { choose(m) }.padding(14.dp)) {
+                        if (useMochi) MochiListRow(
+                            title = m.senderName, value = TimeFormat.chatTime(m.ts),
+                            subtitle = m.body, onClick = { choose(m) },
+                            leading = {
+                                if (m.kind == "image") MatrixImage(m.mediaUrl, Modifier.size(44.dp), thumbPx = 240)
+                                else WeAvatar(repo.memberAvatar(room, m.sender), m.senderName, 44.dp)
+                            },
+                            leadingSize = 44.dp, leadingStyle = MochiListLeadingStyle.Tile,
+                            modifier = Modifier.background(WeColors.ListBg)
+                        ) else Row(Modifier.fillMaxWidth().clickable { choose(m) }.padding(16.dp)) {
                             if (m.kind == "image") MatrixImage(m.mediaUrl, Modifier.size(48.dp), thumbPx = 240)
                             else WeAvatar(repo.memberAvatar(room, m.sender), m.senderName, 42.dp)
                             Column(Modifier.padding(start = 12.dp)) {
@@ -128,7 +142,7 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                                 Text(m.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        WeDivider(68.dp)
+                        WeDivider(72.dp)
                     }
                 }
             }
@@ -158,21 +172,20 @@ internal fun EditDetail(title: String, initial: String, multiline: Boolean = fal
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    Dialog(onDismissRequest = { if (!busy) editing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
-            WeTopBar("修改$title", onBack = { if (!busy) editing = false }) {
-                AppTextButton(enabled = !busy && value.trim() != initial && (multiline || value.isNotBlank()), onClick = {
-                    busy = true
-                    scope.launch {
-                        try { save(value.trim()); editing = false }
-                        catch (e: Exception) { error = e.message ?: "保存失败" }
-                        finally { busy = false }
-                    }
-                }) { Text(if (busy) "保存中" else "完成") }
+    ToolPage({ if (!busy) editing = false }, "修改$title", actions = {
+        AppTextButton(enabled = !busy && value.trim() != initial && (multiline || value.isNotBlank()), onClick = {
+            busy = true
+            scope.launch {
+                try { save(value.trim()); editing = false }
+                catch (e: Exception) { error = e.message ?: "保存失败" }
+                finally { busy = false }
             }
-            if (useMochi) MochiTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
+        }) { Text(if (busy) "保存中" else "完成") }
+    }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (useMochi) MochiTextField(value, { value = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 singleLine = !multiline, enabled = !busy, maxLines = if (multiline) 12 else 1)
-            else OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(16.dp),
+            else OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 singleLine = !multiline, enabled = !busy, minLines = if (multiline) 4 else 1)
             error?.let { Text(it, color = WeColors.ErrorText, modifier = Modifier.padding(16.dp)) }
         }
@@ -199,7 +212,11 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
             LazyColumn(Modifier.heightIn(max = 340.dp)) {
                 items(ids.toList()) { id ->
                     val room = rooms.find { it.roomId == id }
-                    Row(Modifier.fillMaxWidth().clickable { selected = if (id in selected) selected - id else selected + id }
+                    val toggle = { selected = if (id in selected) selected - id else selected + id }
+                    if (useMochi) MochiListRow(
+                        title = room?.name?.ifBlank { id } ?: id, subtitle = counts?.get(id).toString() + " 条消息",
+                        onClick = toggle, trailing = { AppCheckbox(id in selected, null) }
+                    ) else Row(Modifier.fillMaxWidth().clickable(onClick = toggle)
                         .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppCheckbox(id in selected, null)
                         Column(Modifier.padding(start = 10.dp)) {
@@ -230,13 +247,13 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
 @Composable
 internal fun PinStrip(room: String, ids: List<String>, messages: Map<String, Message>, revision: Long, jump: (String) -> Unit) {
     var expanded by remember(room) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.PushPin, "群置顶", tint = WeColors.Action, modifier = Modifier.size(18.dp))
         LazyColumn(Modifier.weight(1f).heightIn(max = 220.dp)) {
             items(if (expanded) ids.reversed() else ids.takeLast(1), key = { it }) { id ->
                 val quote = quoteFor(room, id, messages[id], null, revision)
                 Text("${quote?.author.orEmpty()}：${quote?.text.orEmpty()}", Modifier.fillMaxWidth()
-                    .clickable { expanded = false; jump(id) }.padding(10.dp), fontSize = 14.sp,
+                    .clickable { expanded = false; jump(id) }.heightIn(min = 44.dp).padding(12.dp), fontSize = 14.sp,
                     maxLines = if (expanded) 5 else 1, overflow = TextOverflow.Ellipsis)
             }
         }

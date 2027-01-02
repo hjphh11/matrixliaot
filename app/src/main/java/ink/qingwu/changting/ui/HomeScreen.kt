@@ -1,10 +1,11 @@
 package ink.qingwu.changting.ui
 
-import androidx.compose.ui.unit.dp
 import ui.feice.mochi.effect.glass.rememberMochiBackdrop
 import ui.feice.mochi.effect.glass.mochiBackdropSource
 import ui.feice.mochi.effect.glass.MochiBackdrop
 import kotlinx.collections.immutable.persistentListOf
+import ui.feice.mochi.basic.MochiToastHost
+import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.basic.MochiTabBar
 import ui.feice.mochi.basic.MochiTabItem
 import android.Manifest
@@ -15,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.People
@@ -49,6 +49,8 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val action by repo.actionMessage.collectAsStateWithLifecycle()
     val unread = rooms.filter { it.membership == "join" && !it.hidden }.sumOf { it.unread }
+    val toast = rememberMochiToastState()
+    val mochi = useMochi
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     var showBatteryAsk by remember { mutableStateOf(false) }
@@ -106,7 +108,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
         val msg = action
         if (msg != null) {
             try {
-                snackbarHostState.showSnackbar(msg)
+                if (mochi) toast.show(msg) else snackbarHostState.showSnackbar(msg)
             } finally {
                 repo.actionMessage.compareAndSet(msg, null)
             }
@@ -129,6 +131,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
                     else -> MeTab(padding)
                 }
             }
+            if (mochi) MochiToastHost(toast)
         }
     }
 }
@@ -146,5 +149,10 @@ private fun WeBottomBar(backdrop: MochiBackdrop?, selected: Int, unread: Int, on
             MochiTabItem("我", Icons.Outlined.Person, Icons.Filled.Person)
         )
     }
-    MochiTabBar(modifier = Modifier.padding(bottom = 10.dp), selectedIndex = selected, onSelect = onSelect, items = items, backdrop = backdrop)
+    // Recreate the glass layer when appearance changes so its contrast follows the active palette.
+    androidx.compose.runtime.key(LocalDark.current) {
+        MochiTabBar(selectedIndex = selected, onSelect = onSelect, items = items, backdrop = backdrop,
+            colors = ui.feice.mochi.basic.MochiTabBarDefaults.colors(
+                content = WeColors.TextPrimary, selectedContent = WeColors.Action))
+    }
 }

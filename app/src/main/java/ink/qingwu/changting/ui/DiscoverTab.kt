@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +66,6 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
     var joiningId by remember { mutableStateOf<String?>(null) }
     var joinError by remember { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
-    var refreshing by remember { mutableStateOf(false) }
     val joinedIds = remember(rooms) { rooms.filter { it.membership == "join" }.map { it.roomId }.toSet() }
 
     fun joinById() {
@@ -100,12 +98,9 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
 
     Column(Modifier.fillMaxSize().background(WeColors.ChatBg).navigationBarsPadding()) {
         WeTopBar(title = if (directory) "公开房间" else "加入聊天", onBack = onBack) {
-            if (directory) Box(
-                Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !dir.loading) {
-                    scope.launch { repo.loadDirectory() }
-                },
-                contentAlignment = Alignment.Center
-            ) {
+            if (directory) AppIconButton(enabled = !dir.loading, onClick = {
+                scope.launch { repo.loadDirectory() }
+            }) {
                 if (dir.loading) {
                     AppSpinner(Modifier.size(16.dp), color = WeColors.Green, strokeWidth = 2.dp)
                 } else {
@@ -113,23 +108,12 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                 }
             }
         }
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                if (!directory || refreshing) return@PullToRefreshBox
-                scope.launch {
-                    refreshing = true
-                    repo.loadDirectory()
-                    refreshing = false
-                }
-            },
-            modifier = Modifier.fillMaxSize().weight(1f)
+        AppRefreshList(
+            modifier = Modifier.fillMaxWidth().weight(1f).imePadding(),
+            onRefresh = if (directory) ({ repo.loadDirectory() }) else null
         ) {
-        LazyColumn(Modifier.fillMaxSize().imePadding()) {
             if (!directory) item {
                 Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp)) {
-                    Text("输入以 # 开头的房间别名或以 ! 开头的房间 ID", fontSize = 12.sp, color = WeColors.TextSecondary)
-                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (useMochi) MochiTextField(
                             joinInput, { joinInput = it; joinError = null }, Modifier.weight(1f),
@@ -160,7 +144,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                         )
                         Spacer(Modifier.width(10.dp))
                         if (useMochi) {
-                            AppButton(::joinById, enabled = joiningId == null) {
+                            AppButton(::joinById, enabled = joiningId == null && joinInput.isNotBlank()) {
                                 if (joiningId == "input") AppSpinner(color = Color.White) else Text("加入")
                             }
                         } else Box(
@@ -185,14 +169,14 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                     }
                 }
             }
-            if (!directory) return@LazyColumn
+            if (!directory) return@AppRefreshList
             joinError?.let { error -> item {
                 Text(error, Modifier.padding(16.dp), color = WeColors.ErrorText)
             } }
             when {
                 dir.loading && dir.rooms.isEmpty() -> item {
                     Box(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                        Text("正在获取公开房间…", color = WeColors.TextHint, fontSize = 13.sp)
+                        AppSpinner()
                     }
                 }
                 dir.error != null && dir.rooms.isEmpty() -> item {
@@ -201,9 +185,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
                     }
                 }
                 dir.rooms.isEmpty() -> item {
-                    Box(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                        Text("这台服务器没有公开的房间目录", color = WeColors.TextHint, fontSize = 13.sp)
-                    }
+                    EmptyState("暂无公开房间", null, Modifier.fillParentMaxHeight())
                 }
                 else -> items(dir.rooms, key = { it.roomId }) { r ->
                     val joined = r.roomId in joinedIds
@@ -232,18 +214,15 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
             }
             if (dir.nextBatch != null && dir.rooms.isNotEmpty()) {
                 item {
-                    Box(
-                        Modifier.fillMaxWidth().background(WeColors.ListBg)
-                            .clickable(enabled = !dir.loadingMore) { scope.launch { repo.loadDirectory(loadMore = true) } }
-                            .padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center
+                    AppTextButton(
+                        onClick = { scope.launch { repo.loadDirectory(loadMore = true) } },
+                        enabled = !dir.loadingMore, modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (dir.loadingMore) "加载中…" else "加载更多", color = WeColors.Link, fontSize = 14.sp)
+                        if (dir.loadingMore) AppSpinner() else Text("加载更多")
                     }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
-        }
+            item { SectionGap() }
         }
     }
 }
@@ -252,7 +231,7 @@ fun DiscoverTab(directory: Boolean, onBack: () -> Unit, onOpenRoom: (String) -> 
 private fun DirectoryRow(r: PublicRoom, joined: Boolean, busy: Boolean, enabled: Boolean, onAction: () -> Unit) {
     if (useMochi) {
         MochiListRow(
-            title = r.name,
+            title = r.name, modifier = Modifier.background(WeColors.ListBg),
             subtitle = listOfNotNull(r.topic.takeIf { it.isNotBlank() }, "${r.members} 人", r.alias).joinToString(" · "),
             leading = { WeAvatar(r.avatarUrl, r.name, 44.dp) }, leadingStyle = MochiListLeadingStyle.Tile,
             leadingSize = 44.dp, trailing = {

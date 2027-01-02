@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +70,6 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
     val sync by repo.syncState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val unread = rooms.filter { it.membership == "join" }.sumOf { it.unread }
-    var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
         WeTopBar(wideActions = true, title = if (unread > 0) "长亭（$unread）" else "长亭") {
@@ -80,74 +78,42 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
         }
         if (searching) SearchField(query, "搜索群聊、会话或房间 ID") { query = it }
 
-        // 下拉刷新：取消挂着的长轮询，立即向服务器拉一轮增量同步
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                if (refreshing) return@PullToRefreshBox
-                scope.launch {
-                    refreshing = true
-                    val ok = repo.refreshNow()
-                    refreshing = false
-                    if (!ok) repo.actionMessage.value = "刷新失败：无法连接服务器"
-                }
-            },
-            modifier = Modifier.fillMaxSize().weight(1f)
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                if (sync.error != null) {
-                    Banner("连接已断开：${sync.error}（正在自动重试）", WeColors.WarnBg, WeColors.WarnText)
-                } else if (!sync.connected) {
-                    Box(
-                        Modifier.fillMaxWidth().background(WeColors.InputBg).padding(vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("正在同步…", color = WeColors.TextSecondary, fontSize = 12.sp)
-                    }
-                }
-
-                if (rooms.isEmpty() && query.isNotBlank()) {
-                    EmptyState("未找到会话", "请更换搜索关键词", Modifier.fillMaxSize())
-                } else if (rooms.isEmpty()) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        EmptyState(
-                            title = "还没有聊天",
-                            subtitle = if (sync.connected) "点右上角的加号创建或加入房间" else "正在从服务器同步会话…",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                } else {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-                        items(rooms, key = { it.roomId }) { room ->
-                            if (room.membership == "invite") {
-                                InviteRow(
-                                    room = room,
-                                    onAccept = {
-                                        scope.launch {
-                                            repo.acceptInvite(room.roomId).onFailure {
-                                                repo.actionMessage.value = "加入失败：${it.message}"
-                                            }
-                                        }
-                                    },
-                                    onDecline = {
-                                        scope.launch {
-                                            repo.declineInvite(room.roomId).onFailure {
-                                                repo.actionMessage.value = "拒绝邀请失败：${it.message}"
-                                            }
-                                        }
-                                    }
-                                )
-                            } else {
-                                RoomRow(room, { onOpenRoom(room.roomId) }, { deleting = room })
+        if (sync.error != null) {
+            Banner("连接已断开，正在重试", WeColors.WarnBg, WeColors.WarnText)
+        } else if (!sync.connected) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                AppSpinner()
+            }
+        }
+        AppRefreshList(Modifier.fillMaxWidth().weight(1f), contentPadding, onRefresh = {
+            if (!repo.refreshNow()) repo.actionMessage.value = "刷新失败：无法连接服务器"
+        }) {
+            if (rooms.isEmpty()) item {
+                EmptyState(if (query.isBlank()) "还没有聊天" else "未找到会话", null, Modifier.fillParentMaxHeight())
+            }
+            items(rooms, key = { it.roomId }) { room ->
+                if (room.membership == "invite") {
+                    InviteRow(
+                        room = room,
+                        onAccept = {
+                            scope.launch {
+                                repo.acceptInvite(room.roomId).onFailure {
+                                    repo.actionMessage.value = "加入失败：${it.message}"
+                                }
                             }
-                            WeDivider(indent = 76.dp)
+                        },
+                        onDecline = {
+                            scope.launch {
+                                repo.declineInvite(room.roomId).onFailure {
+                                    repo.actionMessage.value = "拒绝邀请失败：${it.message}"
+                                }
+                            }
                         }
-                    }
+                    )
+                } else {
+                    RoomRow(room, { onOpenRoom(room.roomId) }, { deleting = room })
                 }
+                WeDivider(indent = 76.dp)
             }
         }
     }
@@ -160,12 +126,14 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
         if (useMochi) {
             MochiListRow(
                 title = room.name.ifBlank { "聊天" },
-                subtitle = room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" },
+                subtitle = (if (room.mentioned) "[有人@我] " else "") + room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" },
                 leading = { WeAvatar(room.avatarUrl, room.name, 48.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 48.dp,
                 trailing = {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint)
-                        if (room.unread > 0) UnreadBadge(room.unread) else if (room.highlight > 0) RedDot()
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1)
+                        Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterEnd) {
+                            if (room.unread > 0) UnreadBadge(room.unread) else if (room.highlight > 0) RedDot()
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -197,7 +165,7 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val preview = room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" }
+                    val preview = (if (room.mentioned) "[有人@我] " else "") + room.lastBody.ifBlank { if (room.encrypted) "[加密消息]" else "暂无消息" }
                     Text(
                         text = preview,
                         fontSize = 13.sp,

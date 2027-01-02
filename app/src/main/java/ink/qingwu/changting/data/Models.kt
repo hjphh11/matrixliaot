@@ -86,6 +86,7 @@ data class RoomSummary(
     val hidden: Boolean = false,
     val unread: Int = 0,
     val highlight: Int = 0,
+    val mentioned: Boolean = false,
     val memberCount: Int = 0
 )
 
@@ -111,7 +112,10 @@ data class Message(
     val status: String = "sent", // sent / sending / uploading / failed
     val txnId: String? = null,
     val fallback: Quote? = null,
-    val bundle: String? = null
+    val bundle: String? = null,
+    val html: String? = null,
+    val shield: String? = null,
+    val mentionIds: List<String> = emptyList()
 )
 
 fun Message.canForward() = status == "sent" && !redacted && when (kind) {

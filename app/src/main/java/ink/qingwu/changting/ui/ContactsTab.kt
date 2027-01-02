@@ -46,6 +46,31 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
     } }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<Contact?>(null) }
+    selected?.let { person ->
+        var state by remember(person.userId) { mutableStateOf("查询中") }
+        var problem by remember(person.userId) { mutableStateOf<String?>(null) }
+        LaunchedEffect(person.userId) {
+            state = runCatching { repo.identity(person.userId) }.getOrDefault("查询失败")
+        }
+        AppDialog({ selected = null }, title = { Text(person.displayName) }, text = {
+            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                Text(person.userId)
+                Text("跨设备身份 · $state", color = WeColors.TextSecondary)
+                if (state == "未设置") Text("请对方先在「安全与隐私」中设置跨设备身份。")
+                if (state == "查询失败") Text("请检查网络后重新打开。")
+                problem?.let { Text(it, color = WeColors.ErrorText) }
+            }
+        }, dismissButton = { AppTextButton({ selected = null }) { Text("关闭") } },
+            confirmButton = { AppTextButton(enabled = busy == null && state in listOf("未验证", "已验证"), onClick = {
+                busy = person.userId
+                scope.launch {
+                    try { repo.verifyContact(person.userId); selected = null }
+                    catch (e: Exception) { problem = if (e is IllegalStateException) e.message else "暂时无法发起验证" }
+                    finally { busy = null }
+                }
+            }) { Text("验证身份") } })
+    }
     var refreshing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
@@ -68,12 +93,13 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
             item { SectionHeader("联系人（${contacts.size}）") }
             if (contacts.isEmpty()) {
                 item {
-                    EmptyState(if (query.isBlank()) "暂无联系人" else "没有匹配的联系人", if (query.isBlank()) "加入公开房间后，可以在这里找到其他成员并发起私聊。" else "请更换搜索关键词", Modifier.fillParentMaxHeight(0.8f))
+                    EmptyState(if (query.isBlank()) "暂无联系人" else "没有匹配的联系人", null, Modifier.fillParentMaxHeight(0.8f))
                 }
             }
             items(contacts, key = { it.userId }) { c ->
                 ContactRow(
                     c = c,
+                    verify = { selected = c },
                     busy = busy == c.userId,
                     enabled = busy == null,
                     onClick = {
@@ -95,16 +121,16 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
 }
 
 @Composable
-private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ContactRow(c: Contact, verify: () -> Unit, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
     if (useMochi) {
         MochiListRow(
             title = c.displayName, subtitle = c.userId, enabled = enabled, loading = busy,
-            value = if (c.directRoomId != null) "继续聊" else "发消息",
+            chevron = false,
             leading = { WeAvatar(c.avatarUrl, c.displayName, 44.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 44.dp, onClick = onClick
         )
-        return
-    }
-    Row(
+    } else Row(
         Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
@@ -135,5 +161,8 @@ private fun ContactRow(c: Contact, busy: Boolean, enabled: Boolean, onClick: () 
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
+    }
+    }
+    AppTextButton(verify, enabled = enabled) { Text("验证") }
     }
 }

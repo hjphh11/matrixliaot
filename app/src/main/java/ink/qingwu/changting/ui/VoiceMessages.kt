@@ -85,7 +85,7 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
         tip(if (it) "请再次按住说话" else "请允许使用麦克风")
     }
     Box(modifier.height(48.dp).background(if (recording) WeColors.Action else WeColors.ListBg,
-        RoundedCornerShape(7.dp)).pointerInput(resumed, transcribing) {
+        RoundedCornerShape(if (useMochi) 24.dp else 7.dp)).pointerInput(resumed, transcribing) {
         if (!resumed || transcribing) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -205,7 +205,7 @@ internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -
                 items(entries.length()) { index ->
                     val item = entries.optJSONObject(index) ?: return@items
                     val url = item.optString("url").takeIf { it.startsWith("mxc://") }
-                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(item.optString("sender") + " · " + TimeFormat.chatTime(item.optLong("ts")),
                             fontSize = 12.sp, color = WeColors.TextSecondary)
                         when {
@@ -213,10 +213,10 @@ internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -
                                 MatrixImage(url, Modifier.size(132.dp).clickable { image(url) }, thumbPx = 480)
                             url != null && item.optString("kind") == "audio" ->
                                 Text("▶  " + item.optString("body"), Modifier.clickable { play(url) }.padding(10.dp))
-                            else -> Text(item.optString("body"))
+                            else -> RichMessage(item.optString("body"), item.optString("html").takeIf { it.isNotBlank() })
                         }
                     }
-                    HorizontalDivider(color = WeColors.Divider)
+                    WeDivider()
                 }
             }
         }, confirmButton = { AppTextButton(close) { Text("关闭") } })

@@ -8,6 +8,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,7 +47,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalRepo provides repo) {
                 ChangtingTheme {
-                    Box(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
+                    Box(Modifier.fillMaxSize().background(WeColors.ChatBg)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                         ChangtingRoot(pendingRoom)
                         ink.qingwu.changting.ui.StartupUpdateDialog()
                     }
@@ -103,6 +109,7 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
         return
     }
 
+    ink.qingwu.changting.ui.VerificationPrompt(repo)
     var locateEvent by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pages = rememberSaveableStateHolder()
     PageTransition(route, { path ->

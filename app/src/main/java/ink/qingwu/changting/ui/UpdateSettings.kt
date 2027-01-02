@@ -1,7 +1,11 @@
 package ink.qingwu.changting.ui
 
 import ui.feice.mochi.basic.MochiProgressBar
-import ui.feice.mochi.basic.MochiRadioButton
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.MochiSheetHeader
+import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.list.MochiListRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,17 @@ fun StartupUpdateDialog() {
     val updates = (LocalContext.current.applicationContext as ChangtingApp).updates
     val visible by updates.startupPrompt.collectAsStateWithLifecycle()
     if (!visible) return
+    if (useMochi) {
+        val sheet = rememberMochiSheetState()
+        LaunchedEffect(sheet) { sheet.show() }
+        MochiSheet(sheet, onDismiss = { updates.startupPrompt.value = false }) {
+            MochiSheetHeader("应用更新", actions = {
+                AppTextButton({ sheet.hide() }) { Text("稍后") }
+            })
+            MochiSheetContent(verticalArrangement = Arrangement.Top) { UpdateSettings(checkOnOpen = false) }
+        }
+        return
+    }
     Dialog(onDismissRequest = { updates.startupPrompt.value = false }) {
         Surface(shape = RoundedCornerShape(16.dp), color = WeColors.ListBg) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -103,8 +118,8 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
         state.error != null -> "检查更新失败"
         else -> "检查更新"
     }
-    Spacer(Modifier.height(12.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(WeColors.ListBg, RoundedCornerShape(18.dp))
+    SectionGap()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(WeColors.ListBg, RoundedCornerShape(18.dp))
         .padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val accent = if (state.error == null) WeColors.Action else WeColors.ErrorText
         Box(Modifier.size(64.dp).background(accent.copy(alpha = .09f), RoundedCornerShape(20.dp)),
@@ -117,15 +132,15 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
                 else -> Icons.Outlined.CheckCircle
             }, null, Modifier.size(34.dp), tint = accent)
         }
-        Spacer(Modifier.height(14.dp))
-        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(6.dp))
+        SectionGap()
+        Text(title, color = WeColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
         Text("长亭 Android  ${BuildConfig.VERSION_NAME}", color = WeColors.TextSecondary, fontSize = 14.sp)
         if (newer && release != null) {
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().background(WeColors.ChatBg, RoundedCornerShape(12.dp)).padding(14.dp)) {
                 Text("更新内容", color = WeColors.TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(release.notes, fontSize = 14.sp, lineHeight = 22.sp)
             }
             Spacer(Modifier.height(12.dp))
@@ -163,23 +178,26 @@ fun UpdateSettings(checkOnOpen: Boolean = true) {
             })
         }
     }
-    Text("下载源", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 8.dp), color = WeColors.TextSecondary, fontSize = 14.sp)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).background(WeColors.ListBg).selectableGroup()) {
+    SectionHeader("下载源")
+    SettingsGroup {
         UpdateSource.entries.forEach { source ->
             val selected = state.source == source
-            Row(Modifier.fillMaxWidth().selectable(selected, enabled = !state.busy && !verifying, role = Role.RadioButton) {
+            if (useMochi) MochiListRow(
+                title = source.title, selected = selected, checked = selected, role = Role.RadioButton,
+                enabled = !state.busy && !verifying, onClick = { updates.check(source) },
+                leading = { Icon(if (source == UpdateSource.GITHUB) Icons.Outlined.Code else Icons.Outlined.CloudDownload,
+                    null, tint = if (selected) WeColors.Action else WeColors.TextSecondary) }
+            ) else Row(Modifier.fillMaxWidth().selectable(selected, enabled = !state.busy && !verifying, role = Role.RadioButton) {
                 updates.check(source)
             }.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (source == UpdateSource.GITHUB) Icons.Outlined.Code else Icons.Outlined.CloudDownload,
                     null, tint = if (selected) WeColors.Action else WeColors.TextSecondary)
                 Spacer(Modifier.width(12.dp))
                 Text(source.title, Modifier.weight(1f), fontSize = 16.sp)
-                if (useMochi) MochiRadioButton(selected, null, enabled = !state.busy && !verifying)
-                else RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
+                RadioButton(selected, onClick = null, enabled = !state.busy && !verifying)
             }
-            if (source == UpdateSource.GITHUB) WeDivider(16.dp)
+            if (!useMochi && source == UpdateSource.GITHUB) WeDivider(16.dp)
         }
     }
-    Text("打开应用时自动检查更新。切换下载源可重新检查，安装前会校验文件和签名。",
-        Modifier.padding(16.dp), color = WeColors.TextSecondary, fontSize = 13.sp, lineHeight = 20.sp)
+    SectionGap()
 }

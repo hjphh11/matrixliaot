@@ -18,10 +18,10 @@ import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import ink.qingwu.changting.data.*
@@ -44,33 +44,57 @@ internal fun FavoritesPage(padding: PaddingValues = PaddingValues(0.dp), send: (
     val items = savedItems(false)
     var selected by remember { mutableStateOf<SavedItem?>(null) }
     var removing by remember { mutableStateOf<SavedItem?>(null) }
-    var expanded by remember { mutableStateOf<String?>(null) }
-    LazyColumn(Modifier.fillMaxSize().background(WeColors.ChatBg).padding(horizontal = 14.dp),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Text("收藏仅保存在本机，退出登录会清除。", Modifier.padding(top = 14.dp), color = WeColors.TextHint, fontSize = 13.sp)
+    var playing by remember { mutableStateOf<SavedItem?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val saveVideo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/*")) { dest ->
+        val item = playing
+        if (dest != null && item != null) scope.launch {
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    library.attachment(item).inputStream().use { input ->
+                        checkNotNull(context.contentResolver.openOutputStream(dest)).use { output -> input.copyTo(output) }
+                    }
+                }
+                Toast.makeText(context, "视频已保存", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Toast.makeText(context, "视频保存失败", Toast.LENGTH_SHORT).show() }
         }
-        if (items.isEmpty()) item { Text("长按聊天消息，选择「收藏」即可添加。", Modifier.padding(vertical = 30.dp)) }
+    }
+    playing?.let { item ->
+        VideoPreview(item.message, { saveVideo.launch(item.message.filename ?: "视频.mp4") },
+            { playing = null }, library.attachment(item))
+    }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize().background(WeColors.ChatBg),
+        contentPadding = PaddingValues(top = 12.dp, bottom = padding.calculateBottomPadding() + 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (items.isEmpty()) item { EmptyState("暂无收藏", null, Modifier.fillParentMaxHeight()) }
         items(items, key = { it.id }) { item ->
             val m = item.message
-            Column(Modifier.fillMaxWidth().background(WeColors.ListBg, RoundedCornerShape(18.dp)).padding(14.dp)) {
-                Text(m.senderName, color = WeColors.TextSecondary, fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                if (m.kind == "image") {
-                    AsyncImage(library.attachment(item), "收藏的图片", Modifier.fillMaxWidth().heightIn(max = 260.dp),
-                        contentScale = ContentScale.Fit)
-                }
-                if (m.kind != "image" || m.body != m.filename) {
-                    Text(m.body, Modifier.clickable { expanded = if (expanded == item.id) null else item.id },
-                        maxLines = if (expanded == item.id) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    AppTextButton({ removing = item }) { Text("移除", color = WeColors.ErrorText) }
-                    AppTextButton({ if (send == null) selected = item else send(item) }) { Text("发送") }
+            SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(m.senderName, color = WeColors.TextSecondary, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    if (m.kind == "image") {
+                        AsyncImage(library.attachment(item), "收藏的图片", Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                            contentScale = ContentScale.Fit)
+                    }
+                    if (m.kind == "video") {
+                        AppTextButton({ playing = item }) { Text("▶  ${m.filename ?: m.body}") }
+                    } else if (m.kind != "image" || m.body != m.filename) {
+                        if (m.kind in setOf("text", "notice", "emote")) RichMessage(m.body, m.html)
+                        else Text(m.body, Modifier.clickable { expanded = if (expanded == item.id) null else item.id },
+                            maxLines = if (expanded == item.id) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
+                    }
+                    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                        AppTextButton({ removing = item }) { Text("移除", color = WeColors.ErrorText) }
+                        AppTextButton({ if (send == null) selected = item else send(item) }) { Text("发送") }
+                    }
                 }
             }
         }
-        item { Spacer(Modifier.height(14.dp)) }
     }
     selected?.let { item ->
         ForwardDialog(listOf(item.message), false, saved = item) { selected = null }
@@ -96,7 +120,7 @@ internal fun StickerPanel(send: (SavedItem) -> Unit) {
             catch (e: Exception) { Toast.makeText(context, e.message ?: "添加失败", Toast.LENGTH_SHORT).show() }
         }
     }
-    LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxWidth().height(258.dp),
+    LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxWidth().height(minOf(258.dp, LocalConfiguration.current.screenHeightDp.dp * .38f)),
         contentPadding = PaddingValues(8.dp)) {
         item {
             Box(Modifier.aspectRatio(1f).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
@@ -141,26 +165,27 @@ internal fun BackgroundRow(room: String) {
         }
     }
     DetailRow("聊天背景", if (bg == null) "默认" else if (bg.startsWith("#")) "纯色" else "图片") { open = true }
-    if (open) Dialog(onDismissRequest = { open = false }) {
-        Column(Modifier.fillMaxWidth().background(WeColors.ListBg, RoundedCornerShape(24.dp)).padding(20.dp)) {
-            Text("聊天背景", fontSize = 19.sp)
-            Text("仅在本机的这个聊天中生效", color = WeColors.TextHint, fontSize = 13.sp)
-            listOf(listOf("#ECE8DF", "#D4E7DC", "#D2E4FC", "#F4DBE6"),
-                listOf("#242733", "#1F3836", "#223852", "#443344")).forEach { colors ->
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    colors.forEach { color ->
-                        Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                            .background(Color(android.graphics.Color.parseColor(color)))
-                            .clickable { library.setBackground(room, color); open = false },
-                            contentAlignment = Alignment.Center) {
-                            if (bg == color) Text("✓", color = if (color[1] in 'A'..'F') Color.Black else Color.White)
+    if (open) AppDialog(
+        onDismissRequest = { open = false },
+        title = { Text("聊天背景") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                listOf(listOf("#ECE8DF", "#D4E7DC", "#D2E4FC", "#F4DBE6"),
+                    listOf("#242733", "#1F3836", "#223852", "#443344")).forEach { colors ->
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        colors.forEach { color ->
+                            Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                                .background(Color(android.graphics.Color.parseColor(color)))
+                                .clickable { library.setBackground(room, color); open = false },
+                                contentAlignment = Alignment.Center) {
+                                if (bg == color) Text("✓", color = if (color[1] in 'A'..'F') Color.Black else Color.White)
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            AppButton({ picker.launch("image/*") }, Modifier.fillMaxWidth()) { Text("从相册选择") }
-            AppTextButton({ library.setBackground(room, null); open = false }, Modifier.fillMaxWidth()) { Text("恢复默认") }
-        }
-    }
+        },
+        dismissButton = { AppTextButton({ library.setBackground(room, null); open = false }) { Text("恢复默认") } },
+        confirmButton = { AppTextButton({ picker.launch("image/*") }) { Text("从相册选择") } }
+    )
 }

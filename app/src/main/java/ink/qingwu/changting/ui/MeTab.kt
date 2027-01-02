@@ -10,6 +10,7 @@ import ui.feice.mochi.list.MochiListLeadingStyle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
+import ui.feice.mochi.list.MochiListDisclosure
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListButton
 import androidx.compose.material.icons.outlined.Palette
@@ -35,7 +36,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.Security
+import ui.feice.mochi.basic.MochiSegmentedControl
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -100,29 +103,34 @@ fun MeTab(contentPadding: PaddingValues) {
         states.SaveableStateProvider(page.name) {
             val visible = page
             if (visible == SettingsPage.FAVORITES) FavoritesPage(contentPadding)
-            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding)) {
+            else Column(Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState())) {
                 when (visible) {
                     SettingsPage.FAVORITES -> Unit
+                    SettingsPage.SECURITY -> SecurityDevices(repo)
                     SettingsPage.PROFILE -> {
-                        Spacer(Modifier.height(12.dp))
-                        EditableAvatar(s)
-                        WeDivider(16.dp)
-                        EditDetail("名字", s.displayName.orEmpty()) { repo.rename(it, null) }
-                        androidx.compose.foundation.text.selection.SelectionContainer {
-                            DetailRow("长亭号", s.userId)
+                        SectionGap()
+                        SettingsGroup {
+                            EditableAvatar(s)
+                            if (!useMochi) WeDivider(16.dp)
+                            EditDetail("名字", s.displayName.orEmpty()) { repo.rename(it, null) }
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                DetailRow("长亭号", s.userId)
+                            }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        DetailRow("服务器", s.profile.serverName)
-                        DetailRow("设备 ID", s.deviceId)
+                        SectionGap()
+                        SettingsGroup {
+                            DetailRow("服务器", s.profile.serverName)
+                            DetailRow("设备 ID", s.deviceId)
+                        }
                     }
                     SettingsPage.MAIN -> {
-                        Spacer(Modifier.height(12.dp))
+                        SectionGap()
 
                         if (useMochi) {
                             SettingsGroup {
                                 val name = s.displayName?.takeIf { it.isNotBlank() } ?: mxidLocalpart(s.userId)
                                 MochiListRow(
-                                    title = name, subtitle = "长亭号：${s.userId}\n设备：${s.deviceId.ifBlank { "未知" }}",
+                                    title = name, subtitle = s.userId,
                                     leading = { WeAvatar(s.avatarUrl, name, 54.dp) }, leadingStyle = MochiListLeadingStyle.Tile, leadingSize = 54.dp,
                                     chevron = true, onClick = { page = SettingsPage.PROFILE }
                                 )
@@ -145,13 +153,15 @@ fun MeTab(contentPadding: PaddingValues) {
                                 Text("›", color = WeColors.TextHint, fontSize = 26.sp)
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        SectionGap()
                         SettingsGroup {
                             SettingsLink(Icons.Outlined.StarOutline, "收藏", "") { page = SettingsPage.FAVORITES }
                             if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Palette, SettingsPage.APPEARANCE.title, LocalAppearance.current.label) {
                                 page = SettingsPage.APPEARANCE
                             }
+                            if (!useMochi) WeDivider(56.dp)
+                            SettingsLink(Icons.Outlined.Security, SettingsPage.SECURITY.title, "") { page = SettingsPage.SECURITY }
                             if (!useMochi) WeDivider(56.dp)
                             SettingsLink(Icons.Outlined.Notifications, SettingsPage.NOTIFICATIONS.title,
                                 when { !pushEnabled -> "已关闭"; !notifAllowed -> "未授权"; else -> "已开启" }
@@ -161,7 +171,7 @@ fun MeTab(contentPadding: PaddingValues) {
                                 usage?.let { formatBytes(it.totalBytes) } ?: "计算中…"
                             ) { page = SettingsPage.STORAGE }
                         }
-                        Spacer(Modifier.height(10.dp))
+                        SectionGap()
                         SettingsGroup {
                             SettingsLink(Icons.Outlined.Sync, SettingsPage.SYNC.title,
                                 when { sync.error != null -> "正在重连"; sync.connected -> "在线"; else -> "连接中" }
@@ -174,7 +184,7 @@ fun MeTab(contentPadding: PaddingValues) {
                             SettingsLink(Icons.Outlined.SystemUpdate, SettingsPage.UPDATE.title,
                                 "当前版本 " + ink.qingwu.changting.BuildConfig.VERSION_NAME) { page = SettingsPage.UPDATE }
                         }
-                        Spacer(Modifier.height(18.dp))
+                        SectionGap()
                         if (useMochi) {
                             SettingsGroup {
                                 MochiListButton("退出登录", { confirmLogout = true }, destructive = true, centered = true)
@@ -187,84 +197,50 @@ fun MeTab(contentPadding: PaddingValues) {
                                 Text("退出登录", fontSize = 16.sp, color = WeColors.ErrorText)
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "长亭 Android ${ink.qingwu.changting.BuildConfig.VERSION_NAME} · Matrix 客户端",
-                            fontSize = 12.sp, color = WeColors.TextHint,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(8.dp))
+
                     }
                     SettingsPage.APPEARANCE -> AppearanceSettings()
                     SettingsPage.UPDATE -> UpdateSettings()
                     SettingsPage.STORAGE -> StorageSettings(usage) { usage = it }
                     SettingsPage.NOTIFICATIONS -> {
-                        Spacer(Modifier.height(10.dp))
+                        SectionGap()
                         SettingsGroup {
-                            Row(
+                            val setPush: (Boolean) -> Unit = { checked ->
+                                if (checked && Build.VERSION.SDK_INT >= 33 &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                repo.setPushEnabled(checked)
+                            }
+                            if (useMochi) MochiListRow("新消息通知", trailing = { AppSwitch(pushEnabled, setPush) })
+                            else Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("新消息通知", fontSize = 15.sp, color = WeColors.TextPrimary)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text("退到后台也保持连接，新消息弹出系统通知", fontSize = 12.sp, color = WeColors.TextSecondary)
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                AppSwitch(
-                                    checked = pushEnabled,
-                                    onCheckedChange = { checked ->
-                                        if (checked && Build.VERSION.SDK_INT >= 33 &&
-                                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                                            android.content.pm.PackageManager.PERMISSION_GRANTED
-                                        ) {
-                                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                        repo.setPushEnabled(checked)
-                                    },
-                                )
+                                Text("新消息通知", Modifier.weight(1f), fontSize = 15.sp)
+                                AppSwitch(pushEnabled, setPush)
                             }
                             if (!useMochi) WeDivider(16.dp)
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable(enabled = !notifAllowed) { openNotificationSettings(context) }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("系统通知权限", fontSize = 14.sp, color = WeColors.TextPrimary, modifier = Modifier.widthIn(min = 96.dp).padding(end = 10.dp))
-                                Text(
-                                    if (notifAllowed) "已开启" else "未开启 · 点击去设置",
-                                    fontSize = 13.sp, color = if (notifAllowed) WeColors.TextSecondary else WeColors.ErrorText,
-                                    modifier = Modifier.weight(1f), textAlign = TextAlign.End
-                                )
-                            }
+                            InfoRow("系统通知权限", if (notifAllowed) "已开启" else "未开启",
+                                if (notifAllowed) WeColors.TextSecondary else WeColors.ErrorText,
+                                click = if (notifAllowed) null else ({ openNotificationSettings(context) }))
                             if (!useMochi) WeDivider(16.dp)
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable(enabled = pushEnabled && !batteryIgnored) { openBatteryWhitelistSettings(context) }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("后台运行", fontSize = 14.sp, color = WeColors.TextPrimary, modifier = Modifier.widthIn(min = 96.dp).padding(end = 10.dp))
-                                Text(
-                                    when {
-                                        batteryIgnored -> "已加入白名单"
-                                        !pushEnabled -> "通知已关闭"
-                                        else -> "加入电池优化白名单"
-                                    },
-                                    fontSize = 13.sp, color = if (batteryIgnored || !pushEnabled) WeColors.TextSecondary else WeColors.Link,
-                                    modifier = Modifier.weight(1f), textAlign = TextAlign.End
-                                )
-                            }
+                            InfoRow("后台运行", when {
+                                batteryIgnored -> "已加入白名单"
+                                !pushEnabled -> "通知已关闭"
+                                else -> "加入电池优化白名单"
+                            }, if (batteryIgnored || !pushEnabled) WeColors.TextSecondary else WeColors.Link,
+                                click = if (pushEnabled && !batteryIgnored) ({ openBatteryWhitelistSettings(context) }) else null)
                             if (!useMochi) WeDivider(16.dp)
                             InfoRow(
                                 "后台接收",
                                 when {
                                     !pushEnabled -> "已关闭"
-                                    unifiedPush.connected -> "已交由离线推送接管（无常驻通知）"
-                                    sync.error != null -> "连接中断，正在自动重连（每分钟唤醒）"
-                                    sync.connected -> "实时接收中（无常驻通知）"
+                                    unifiedPush.connected -> "离线推送"
+                                    sync.error != null -> "正在重连"
+                                    sync.connected -> "实时接收中"
                                     else -> "正在连接…"
                                 },
                                 valueColor = if (pushEnabled && !unifiedPush.connected && sync.error != null) WeColors.ErrorText else WeColors.TextSecondary
@@ -279,40 +255,22 @@ fun MeTab(contentPadding: PaddingValues) {
                                     "已连接$last" to WeColors.Action
                                 }
                                 unifiedPush.distributorInstalled -> "未连接 · 点击重试" to WeColors.TextSecondary
-                                else -> "未启用（可选）" to WeColors.TextSecondary
+                                else -> "未启用" to WeColors.TextSecondary
                             }
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable(enabled = pushEnabled && unifiedPush.distributorInstalled) { repo.setupUnifiedPush() }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("离线推送增强", fontSize = 14.sp, color = WeColors.TextPrimary, modifier = Modifier.widthIn(min = 96.dp).padding(end = 10.dp))
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        upText, fontSize = 13.sp, color = upColor, textAlign = TextAlign.End,
-                                        softWrap = true
-                                    )
-                                    if (unifiedPush.connected && !unifiedPush.endpoint.isNullOrBlank()) {
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            unifiedPush.endpoint?.removePrefix("https://")?.removePrefix("http://") ?: "",
-                                            fontSize = 12.sp, color = WeColors.TextHint, textAlign = TextAlign.End,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                            InfoRow("离线推送增强", upText, upColor,
+                                click = if (pushEnabled && unifiedPush.distributorInstalled) ({ repo.setupUnifiedPush() }) else null)
+                            if (unifiedPush.connected) {
+                                unifiedPush.endpoint?.takeIf { it.isNotBlank() }?.let { endpoint ->
+                                    Text(endpoint.removePrefix("https://").removePrefix("http://"),
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        fontSize = 13.sp, color = WeColors.TextSecondary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
-                        Text(
-                            "系统可能暂停后台连接，导致消息延迟。强行停止应用后，请重新打开长亭以恢复提醒。",
-                            fontSize = 12.sp, color = WeColors.TextHint, lineHeight = 18.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                        Spacer(Modifier.height(4.dp))
                     }
                     SettingsPage.SYNC -> {
-                        Spacer(Modifier.height(10.dp))
+                        SectionGap()
                         SettingsGroup {
                             InfoRow(
                                 "同步状态",
@@ -324,15 +282,15 @@ fun MeTab(contentPadding: PaddingValues) {
                                 valueColor = if (sync.error != null) WeColors.ErrorText else WeColors.TextSecondary
                             )
                             if (!useMochi) WeDivider(16.dp)
-                            Column(Modifier.fillMaxWidth().clickable { repo.resync() }.padding(16.dp)) {
+                            if (useMochi) MochiListButton("重新同步", { repo.resync() })
+                            else Column(Modifier.fillMaxWidth().clickable { repo.resync() }.padding(16.dp)) {
                                 Text("重新同步", fontSize = 15.sp, color = WeColors.Link)
-                                Text("清除同步游标，重新获取最近消息", fontSize = 12.sp, color = WeColors.TextHint)
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        SectionGap()
                     }
                     SettingsPage.SERVER -> {
-                        Spacer(Modifier.height(10.dp))
+                        SectionGap()
                         SettingsGroup {
                             InfoRow("服务器", s.profile.baseUrl)
                             if (!useMochi) WeDivider(16.dp)
@@ -347,22 +305,11 @@ fun MeTab(contentPadding: PaddingValues) {
                                 if (s.profile.mediaMode == "authenticated") "认证媒体 v1（规范 v1.11+）" else "旧版 _matrix/media/v3"
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        SectionGap()
 
                         SettingsGroup {
-                            Row(
-                                Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("协议自动适配", fontSize = 15.sp, color = WeColors.TextPrimary)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text("服务器发现、版本协商、接口降级", fontSize = 12.sp, color = WeColors.TextSecondary)
-                                }
-                                Text(if (expanded) "收起" else "展开", fontSize = 13.sp, color = WeColors.Link)
-                            }
-                            if (expanded) {
-                                Column(Modifier.fillMaxWidth().background(WeColors.InputBg).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            val details: @Composable () -> Unit = {
+                                Column(Modifier.fillMaxWidth().background(WeColors.InputBg).padding(horizontal = 16.dp, vertical = 12.dp)) {
                                     Text(
                                         "服务器声明的规范版本：${s.profile.specVersions.joinToString("、")}",
                                         fontSize = 12.sp, color = WeColors.TextSecondary, lineHeight = 16.sp
@@ -377,10 +324,19 @@ fun MeTab(contentPadding: PaddingValues) {
                                     }
                                 }
                             }
+                            if (useMochi) MochiListDisclosure("协议自动适配", expanded, { expanded = it }, content = details)
+                            else {
+                                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("协议自动适配", Modifier.weight(1f), fontSize = 15.sp)
+                                    Text(if (expanded) "收起" else "展开", fontSize = 13.sp, color = WeColors.Link)
+                                }
+                                if (expanded) details()
+                            }
                             if (!useMochi) WeDivider(16.dp)
                             InfoRow("登录方式", s.profile.loginFlows.joinToString("、").ifBlank { "m.login.password" })
                         }
-                        Spacer(Modifier.height(8.dp))
+                        SectionGap()
                     }
                 }
             }
@@ -391,7 +347,7 @@ fun MeTab(contentPadding: PaddingValues) {
         if (useMochi) {
             MochiConfirmationDialog(
                 visible = true, onDismissRequest = { confirmLogout = false }, title = "退出登录",
-                message = "退出会清除本机记录、收藏、表情包、聊天背景、缓存和加密密钥。服务器记录会保留，但重新登录后可能无法解密旧消息。",
+                message = "退出会清除本机记录、收藏、表情包、聊天背景、缓存和加密密钥。请先确认房间密钥已备份并保存恢复密钥，或导出密钥文件，否则可能无法解密旧消息。",
                 actions = persistentListOf(
                     MochiDialogAction("退出", MochiDialogActionRole.Destructive) { repo.logout() },
                     MochiDialogAction("取消", MochiDialogActionRole.Cancel)
@@ -400,7 +356,7 @@ fun MeTab(contentPadding: PaddingValues) {
         } else AppDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("退出登录", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
-            text = { Text("退出会清除本机记录、收藏、表情包、聊天背景、缓存和加密密钥。服务器记录会保留，但重新登录后可能无法解密旧消息。", fontSize = 14.sp, color = WeColors.TextSecondary) },
+            text = { Text("退出会清除本机记录、收藏、表情包、聊天背景、缓存和加密密钥。请先确认房间密钥已备份并保存恢复密钥，或导出密钥文件，否则可能无法解密旧消息。", fontSize = 14.sp, color = WeColors.TextSecondary) },
             confirmButton = {
                 AppTextButton(onClick = {
                     confirmLogout = false
@@ -425,28 +381,29 @@ private fun openNotificationSettings(context: Context) {
 }
 
 @Composable
-private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.TextSecondary) {
+private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.TextSecondary, click: (() -> Unit)? = null) {
     if (useMochi) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(0.36f), fontSize = 16.sp)
-            Text(value, Modifier.weight(0.64f), fontSize = 14.sp, color = valueColor, textAlign = TextAlign.End)
+        val stacked = value.length > 8 || LocalFontSize.current > 115
+        MochiListRow(label, onClick = click, chevron = click != null,
+            subtitle = value.takeIf { stacked }, trailing = if (stacked) null else ({
+                Text(value, fontSize = 14.sp, color = valueColor, textAlign = TextAlign.End)
+            }))
+    } else {
+        Row(Modifier.fillMaxWidth().then(if (click == null) Modifier else Modifier.clickable(onClick = click))
+            .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(0.40f).padding(end = 12.dp), fontSize = 16.sp)
+            Text(value, Modifier.weight(0.60f), fontSize = 14.sp, color = valueColor, textAlign = TextAlign.End)
         }
-        return
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, fontSize = 14.sp, color = WeColors.TextPrimary, modifier = Modifier.padding(end = 16.dp))
-        Text(
-            value, fontSize = 13.sp, color = valueColor,
-            modifier = Modifier.weight(1f), textAlign = TextAlign.End
-        )
     }
 }
+
 private enum class SettingsPage(val title: String) {
-    MAIN("设置"), FAVORITES("收藏"), APPEARANCE("界面外观"), PROFILE("个人资料"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
+    MAIN("设置"), FAVORITES("收藏"), APPEARANCE("界面外观"), PROFILE("个人资料"), SECURITY("安全与隐私"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
 }
+
+@Composable
+internal fun SectionGap() { Spacer(Modifier.height(12.dp)) }
 
 @Composable
 internal fun SettingsGroup(content: @Composable () -> Unit) {
@@ -458,7 +415,7 @@ internal fun SettingsGroup(content: @Composable () -> Unit) {
 private fun AppearanceSettings() {
     val current = LocalAppearance.current
     val select = LocalSelectAppearance.current
-    Spacer(Modifier.height(16.dp))
+    SectionGap()
     SettingsGroup {
         Appearance.entries.forEach { appearance ->
             val selected = current == appearance
@@ -476,8 +433,14 @@ private fun AppearanceSettings() {
             }
         }
     }
-    Text("原版使用浅色界面。Mochi iOS 跟随系统切换浅色和深色。", Modifier.padding(20.dp),
-        color = WeColors.TextSecondary, fontSize = 13.sp)
+    SectionHeader("配色")
+    val setMode = LocalSetColorMode.current
+    MochiSegmentedControl(
+        selectedIndex = LocalColorMode.current.ordinal,
+        onSelect = { setMode(ColorMode.entries[it]) },
+        items = persistentListOf(ColorMode.SYSTEM.label, ColorMode.LIGHT.label, ColorMode.DARK.label),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+    )
     SectionHeader("字体大小")
     val size = LocalFontSize.current
     val change = LocalSetFontSize.current
@@ -493,5 +456,5 @@ private fun AppearanceSettings() {
             }
         }
     }
-    Text("预览：今天的消息看得清吗？", Modifier.padding(20.dp), fontSize = 16.sp)
+    SectionGap()
 }

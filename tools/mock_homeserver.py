@@ -317,6 +317,17 @@ class Handler(BaseHTTPRequestHandler):
                 "org.matrix.simplified_msc3575": True, "org.matrix.e2e_cross_signing": True}})
         if path == "/_matrix/federation/v1/version" and method == "GET":
             return self._json(200, {"server": {"name": "MockSynapse", "version": "1.0-mock"}})
+        # Basic UI fixtures. Full crypto round trips use crypto_test_server.py.
+        if path == "/_matrix/client/v3/devices":
+            return self._json(200, {"devices": [{"device_id": "MOCKDEVICE", "display_name": "Pixel 10"}]})
+        if path == "/_matrix/client/v3/keys/upload":
+            self._json_body()
+            return self._json(200, {"one_time_key_counts": {"signed_curve25519": 50}})
+        if path == "/_matrix/client/v3/keys/query":
+            self._json_body()
+            return self._json(200, {"device_keys": {}, "failures": {}})
+        if path == "/_matrix/client/v3/room_keys/version" and method == "GET":
+            return self._err(404, "M_NOT_FOUND", "No backup")
         if path == "/_matrix/client/v3/login" and method == "GET":
             return self._json(200, {"flows": [{"type": "m.login.password"}]})
 
@@ -691,7 +702,11 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 EVENT_COUNTER[0] += 1
                 now = int(time.time() * 1000)
-                evt = ev(f"$push_{EVENT_COUNTER[0]}", "m.room.message", sender, {"msgtype": msgtype, "body": body}, now)
+                content = {"msgtype": msgtype, "body": body}
+                for field in ("m.mentions", "format", "formatted_body"):
+                    if field in b:
+                        content[field] = b[field]
+                evt = ev(f"$push_{EVENT_COUNTER[0]}", "m.room.message", sender, content, now)
                 PENDING.append((room, {
                     "timeline": {"events": [evt], "limited": False},
                     "ephemeral": {"events": []},
