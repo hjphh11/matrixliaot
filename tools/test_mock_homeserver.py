@@ -58,6 +58,14 @@ class RoomTests(unittest.TestCase):
         self.api(base + "redact/" + eid + "/y", {}, method="PUT")
         self.assertEqual(self.api(base + "event/" + eid)["content"], {})
 
+    def test_sticker_event(self):
+        base = f"rooms/!lobby:{mock.SERVER}/"
+        body = {"body": "收到", "url": "mxc://test/sticker", "info": {"mimetype": "image/gif", "w": 80, "h": 80}}
+        eid = self.api(base + "send/m.sticker/sticker1", body, method="PUT")["event_id"]
+        event = self.api(base + "event/" + eid)
+        self.assertEqual(event["type"], "m.sticker")
+        self.assertEqual(event["content"], body)
+
     def test_group_invites(self):
         users = ["@lin:example.org", "@yu:example.org"]
         rid = self.api("createRoom", {"name": "夜话", "invite": users, "is_direct": False})["room_id"]

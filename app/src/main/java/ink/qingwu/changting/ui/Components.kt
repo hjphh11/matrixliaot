@@ -1,6 +1,9 @@
 package ink.qingwu.changting.ui
 
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
 import ui.feice.mochi.list.MochiListSectionHeader
 import ui.feice.mochi.basic.MochiAvatar
 import ui.feice.mochi.basic.MochiHorizontalDivider
@@ -61,6 +64,15 @@ fun MatrixImage(
     contentScale: ContentScale = ContentScale.Crop,
     placeholder: @Composable () -> Unit = {}
 ) {
+    var attempt by remember(url) { mutableStateOf(0) }
+    key(url, attempt) {
+        MediaContent(url, modifier, thumbPx, original, contentScale, placeholder) { attempt++ }
+    }
+}
+
+@Composable
+private fun MediaContent(url: String?, modifier: Modifier, thumbPx: Int?, original: Boolean,
+                         contentScale: ContentScale, placeholder: @Composable () -> Unit, retry: () -> Unit) {
     if (original && url != null) {
         val repo = LocalRepo.current
         val bytes by produceState<Result<ByteArray>?>(null, url) {
@@ -68,7 +80,10 @@ fun MatrixImage(
         }
         val data = bytes?.getOrNull()
         if (data != null) {
-            coil.compose.AsyncImage(data, "聊天图片", modifier, contentScale = ContentScale.Fit)
+            var failed by remember { mutableStateOf(false) }
+            if (failed) Box(modifier, contentAlignment = Alignment.Center) { ImageRetry(retry) }
+            else coil.compose.AsyncImage(data, "聊天图片", modifier, contentScale = ContentScale.Fit,
+                onError = { failed = true })
             return
         } else if (bytes == null) {
             Box(modifier, contentAlignment = Alignment.Center) { placeholder() }
@@ -82,10 +97,16 @@ fun MatrixImage(
     } else {
         Box(modifier, contentAlignment = Alignment.Center) {
             if (state.loading) placeholder()
-            else Text("图片加载失败", color = Color.White, fontSize = 13.sp,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp)).padding(8.dp))
+            else ImageRetry(retry)
         }
     }
+}
+
+@Composable
+private fun ImageRetry(retry: () -> Unit) {
+    Text("加载失败 · 重试", color = Color.White, fontSize = 13.sp,
+        modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+            .clickable(onClick = retry).padding(8.dp))
 }
 
 private data class MediaState(val bitmap: ImageBitmap? = null, val loading: Boolean = true)

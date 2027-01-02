@@ -47,22 +47,30 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Contact?>(null) }
-    selected?.let { person ->
+    var showSetup by remember { mutableStateOf(false) }
+    if (showSetup) EncryptionPage { showSetup = false }
+    selected?.takeUnless { showSetup }?.let { person ->
         var state by remember(person.userId) { mutableStateOf("查询中") }
         var problem by remember(person.userId) { mutableStateOf<String?>(null) }
+        var own by remember(person.userId) { mutableStateOf("查询中") }
         LaunchedEffect(person.userId) {
+            own = runCatching { repo.identity(checkNotNull(repo.session.value).userId) }.getOrDefault("查询失败")
             state = runCatching { repo.identity(person.userId) }.getOrDefault("查询失败")
         }
         AppDialog({ selected = null }, title = { Text(person.displayName) }, text = {
             Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 Text(person.userId)
-                Text("跨设备身份 · $state", color = WeColors.TextSecondary)
+                Text("对方身份 · $state", color = WeColors.TextSecondary)
+                if (own in listOf("未设置", "未验证") || problem != null) {
+                    Text(if (own == "未设置") "首次验证联系人前，请先设置自己的身份。" else "请先确认本机身份并同步签名密钥。")
+                    AppTextButton({ showSetup = true }) { Text("打开聊天安全") }
+                }
                 if (state == "未设置") Text("请对方先在「安全与隐私」中设置跨设备身份。")
                 if (state == "查询失败") Text("请检查网络后重新打开。")
                 problem?.let { Text(it, color = WeColors.ErrorText) }
             }
         }, dismissButton = { AppTextButton({ selected = null }) { Text("关闭") } },
-            confirmButton = { AppTextButton(enabled = busy == null && state in listOf("未验证", "已验证"), onClick = {
+            confirmButton = { AppTextButton(enabled = busy == null && own == "已验证" && state in listOf("未验证", "已验证"), onClick = {
                 busy = person.userId
                 scope.launch {
                     try { repo.verifyContact(person.userId); selected = null }

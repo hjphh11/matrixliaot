@@ -129,13 +129,13 @@ internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) 
                             title = m.senderName, value = TimeFormat.chatTime(m.ts),
                             subtitle = m.body, onClick = { choose(m) },
                             leading = {
-                                if (m.kind == "image") MatrixImage(m.mediaUrl, Modifier.size(44.dp), thumbPx = 240)
+                                if (m.kind in setOf("image", "sticker")) MatrixImage(m.mediaUrl, Modifier.size(44.dp), thumbPx = 240)
                                 else WeAvatar(repo.memberAvatar(room, m.sender), m.senderName, 44.dp)
                             },
                             leadingSize = 44.dp, leadingStyle = MochiListLeadingStyle.Tile,
                             modifier = Modifier.background(WeColors.ListBg)
                         ) else Row(Modifier.fillMaxWidth().clickable { choose(m) }.padding(16.dp)) {
-                            if (m.kind == "image") MatrixImage(m.mediaUrl, Modifier.size(48.dp), thumbPx = 240)
+                            if (m.kind in setOf("image", "sticker")) MatrixImage(m.mediaUrl, Modifier.size(48.dp), thumbPx = 240)
                             else WeAvatar(repo.memberAvatar(room, m.sender), m.senderName, 42.dp)
                             Column(Modifier.padding(start = 12.dp)) {
                                 Text("${m.senderName} · ${TimeFormat.chatTime(m.ts)}", color = WeColors.Action, fontSize = 12.sp)

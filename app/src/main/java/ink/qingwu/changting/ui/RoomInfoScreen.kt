@@ -125,10 +125,13 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
     var allMembers by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchHistory by remember { mutableStateOf(false) }
+    var security by remember { mutableStateOf(false) }
+    if (security) EncryptionPage { security = false }
     var encrypt by remember { mutableStateOf(false) }
     var person by remember { mutableStateOf<Member?>(null) }
     fun closeMembers() { searchMembers = false; allMembers = false; query = "" }
-    BackHandler { if (allMembers) closeMembers() else onBack() }
+    val gesture = backGesture(!allMembers, onBack)
+    BackHandler(allMembers, ::closeMembers)
     if (searchHistory) HistorySearch(roomId, { searchHistory = false }) { locate(it.eventId) }
     if (encrypt) AppDialog(onDismissRequest = { if (!changing) encrypt = false },
         title = { Text("启用端到端加密？") },
@@ -136,7 +139,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         confirmButton = { AppTextButton(enabled = !changing, onClick = {
             changing = true
             scope.launch {
-                try { repo.enableEncryption(roomId) }
+                try { repo.enableEncryption(roomId); security = true }
                 catch (e: Exception) { accessError = e.message ?: "开启失败" }
                 finally { encrypt = false; changing = false }
             }
@@ -157,7 +160,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
         if (allMembers) filtered else filtered.take(15)
     }
 
-    Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
+    Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg)) {
         WeTopBar(title = (if (allMembers) "群成员" else "聊天信息") + "（${members.size.coerceAtLeast(room?.memberCount ?: 0)}）",
             onBack = { if (allMembers) closeMembers() else onBack() }) {
             SearchToggle(searchMembers) {
@@ -255,7 +258,7 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
                             Text("置顶聊天", Modifier.weight(1f))
                             AppSwitch(room.pinned, { repo.setPinned(roomId, it) })
                         }
-                        if (room.encrypted) DetailRow("端到端加密", "已开启")
+                        if (room.encrypted) DetailRow("端到端加密", "已开启") { security = true }
                         else if (rights?.allowed(self, "m.room.encryption") == true)
                             DetailRow("端到端加密", "未开启") { encrypt = true }
                         else DetailRow("端到端加密", "未开启")

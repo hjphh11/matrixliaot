@@ -444,7 +444,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"event_id": eid})
 
         # ---------- 发送消息
-        if "/send/m.room.message/" in path and method == "PUT":
+        if ("/send/m.room.message/" in path or "/send/m.sticker/" in path) and method == "PUT":
             if not self._authed():
                 return
             body = self._json_body()
@@ -454,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 EVENT_COUNTER[0] += 1
                 eid = f"$sent_{EVENT_COUNTER[0]}"
                 # 把刚发的消息记进 INITIAL 的 timeline，下次重启/重同步能看到；这里也回给后续增量
-                msg = ev(eid, "m.room.message", SELF, body, int(time.time() * 1000), unsigned={"transaction_id": txn})
+                msg = ev(eid, path.split("/send/")[1].split("/")[0], SELF, body, int(time.time() * 1000), unsigned={"transaction_id": txn})
                 if room_id in INITIAL["rooms"]["join"]:
                     INITIAL["rooms"]["join"][room_id]["timeline"]["events"].append(msg)
             sys.stderr.write(f"[mock] sent room={room_id} type={body.get('msgtype')} relation={body.get('m.relates_to')}\n")

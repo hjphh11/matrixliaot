@@ -127,13 +127,27 @@ class ChatRepository(context: Context) {
 
     private suspend fun sendEvent(client: MatrixApi, room: String, txn: String, content: JsonObject): String {
         val config = encryption(client, room)
+        val sticker = content.str("msgtype") == "m.sticker"
+        val eventType = if (sticker) "m.sticker" else "m.room.message"
+        val payload = if (sticker) JsonObject(content - "msgtype") else content
         val url = content.str("url")
         if (config == null) {
             check(url?.startsWith("secure:") != true && content.obj("file") == null)
-            return client.sendMessage(room, txn, content)
+            return client.sendMessage(room, txn, payload, eventType = eventType)
         }
-        val clear = encryptedContent(content)
-        val encrypted = checkNotNull(crypto).encrypt(client, room, clear, config)
+        val clear = encryptedContent(payload)
+        val encrypted = try {
+            checkNotNull(crypto).encrypt(client, room, clear, config, eventType)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (api === client) actionMessage.value = when {
+                e.message?.contains("unsigned devices", ignoreCase = true) == true ->
+                    "存在未签名的设备。请先在聊天信息中的端到端加密页面核对设备。"
+                else -> "无法安全加密，消息未发送。请检查网络和设备验证状态后重试。"
+            }
+            throw e
+        }
         check(api === client)
         return client.sendMessage(room, txn, encrypted, encrypted = true)
     }
@@ -386,14 +400,13 @@ class ChatRepository(context: Context) {
      */
     suspend fun refreshNow(timeoutMs: Long = 8_000): Boolean {
         if (session.value == null) return false
-        val startedAt = System.currentTimeMillis()
+        val client = api ?: return false
+        val previous = syncState.value.attempt
         startSync(immediate = true)
-        val st = withTimeoutOrNull(timeoutMs) {
-            syncState.first { (it.connected && it.lastSyncAt >= startedAt) || it.error != null }
+        val result = withTimeoutOrNull(timeoutMs) {
+            syncState.first { it.attempt > previous || api !== client }
         }
-        val ok = st != null && st.connected && st.lastSyncAt >= startedAt && st.error == null
-        Log.i(TAG, "pull refresh finished: ok=$ok in ${System.currentTimeMillis() - startedAt}ms")
-        return ok
+        return api === client && result?.connected == true && result.error == null
     }
 
     // ------------------------------------------------------------------ 消息通知（本机直出 + UnifiedPush）
@@ -605,7 +618,7 @@ class ChatRepository(context: Context) {
                 val body = content.str("body") ?: content.str("filename") ?: ""
                 if (body.isBlank()) "你有一条新消息" else previewFor(kindOf(msgtype), body, content.str("filename"))
             }
-            "m.sticker" -> "[动画表情]"
+            "m.sticker" -> "[表情包]"
             "m.room.encrypted" -> return pushSkip("decrypt-before-notification")
             else -> return pushSkip("type-$type-fallback-sync")
         }
@@ -669,8 +682,18 @@ class ChatRepository(context: Context) {
         checkNotNull(crypto).trustedOnly(enabled)
     }
 
-    internal suspend fun devices() = withContext(Dispatchers.IO) {
-        checkNotNull(crypto).devices(checkNotNull(api))
+    internal suspend fun devices(onLogin: suspend (List<LoginDevice>) -> Unit) = withContext(Dispatchers.IO) {
+        val account = checkNotNull(session.value) { "请先登录" }
+        val client = checkNotNull(api) { "登录会话尚未就绪，请稍后重试" }
+        val login = client.loginDevices()
+        val basic = DeviceSecurity(account.userId, account.deviceId).devices(login, null)
+        withContext(Dispatchers.Main) {
+            check(client === api) { "账号已切换，请重新打开聊天安全" }
+            onLogin(basic)
+        }
+        val result = if (basic.isEmpty()) basic else checkNotNull(crypto).devices(client, login)
+        check(client === api) { "账号已切换，请重新打开聊天安全" }
+        result
     }
 
     internal suspend fun recoveryKey(new: Boolean) = withContext(Dispatchers.IO) {
@@ -700,6 +723,7 @@ class ChatRepository(context: Context) {
             val current = checkNotNull(crypto)
             val client = checkNotNull(api)
             check(current.identity(client, peer) != "未设置") { "对方尚未设置跨设备身份" }
+            check(current.canSignContacts()) { "请先在已验证的设备上确认本机，并等待身份密钥同步" }
             val room = openDirect(peer).getOrThrow()
             check(current === crypto)
             val next = current.contact(client, peer, room)
@@ -756,8 +780,24 @@ class ChatRepository(context: Context) {
         }
     }
 
-    private fun retryDecryption(selfUserId: String) {
-        for (pending in db.pendingEncrypted()) {
+    internal suspend fun recoverMessage(message: Message, retry: Boolean = false) = withContext(Dispatchers.IO) {
+        val current = crypto ?: return@withContext false
+        val client = api ?: return@withContext false
+        val self = session.value?.userId ?: return@withContext false
+        val raw = db.getMeta("cipher:${message.eventId}") ?: return@withContext false
+        val event = Json.parseToJsonElement(raw).jsonObject
+        val id = event.obj("content")?.str("session_id") ?: return@withContext false
+        val restored = current.recoverSession(client, message.roomId, id, retry)
+        if (current !== crypto || api !== client) return@withContext false
+        if (restored || retry) {
+            retryDecryption(self, message.roomId)
+            refreshFromDb()
+        }
+        db.getMessage(message.eventId)?.kind?.let { it != "encrypted" } == true
+    }
+
+    private fun retryDecryption(selfUserId: String, onlyRoom: String? = null) {
+        for (pending in db.pendingEncrypted(onlyRoom)) {
             val room = pending.roomId
             val event = Json.parseToJsonElement(pending.body).jsonObject
             var shield: String? = null
@@ -826,16 +866,16 @@ class ChatRepository(context: Context) {
                 }
                 initial = false
                 failures = 0
-                syncState.value = SyncState(connected = true, lastSyncAt = System.currentTimeMillis(), error = null)
+                syncState.value = SyncState(connected = true, attempt = syncState.value.attempt + 1, lastSyncAt = System.currentTimeMillis(), error = null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (e is MatrixException && e.errcode == "M_UNKNOWN_TOKEN") {
-                    syncState.value = SyncState(connected = false, lastSyncAt = syncState.value.lastSyncAt, error = "登录已失效，请重新登录")
+                    syncState.value = SyncState(connected = false, attempt = syncState.value.attempt + 1, lastSyncAt = syncState.value.lastSyncAt, error = "登录已失效，请重新登录")
                     return
                 }
                 failures++
-                syncState.value = SyncState(connected = false, lastSyncAt = syncState.value.lastSyncAt, error = e.message ?: "同步失败")
+                syncState.value = SyncState(connected = false, attempt = syncState.value.attempt + 1, lastSyncAt = syncState.value.lastSyncAt, error = e.message ?: "同步失败")
                 // 断线重连更快：1s → 2s → 4s → 8s 封顶（原为 2s 起、30s 封顶）
                 val backoff = (e as? MatrixException)?.retryAfterMs
                     ?: minOf(8000L, 500L * (1L shl minOf(failures, 4)))
@@ -1123,20 +1163,7 @@ class ChatRepository(context: Context) {
             "m.room.encryption" -> db.setEncrypted(roomId)
             "m.room.create" -> if (content.str("type") == "m.space") db.setSpace(roomId)
             "m.room.message" -> handleMessageEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId, historical)
-            "m.sticker" -> {
-                val body = content.str("body") ?: "动画表情"
-                val msg = Message(
-                    eventId, roomId, sender, db.memberName(roomId, sender), ts, "image", body,
-                    mediaUrl = content.obj("file")?.let { storeFile(it) } ?: content.str("url")?.takeIf { it.startsWith("mxc://") },
-                    mime = content.obj("info")?.str("mimetype"), width = content.obj("info")?.int("w") ?: 0,
-                    height = content.obj("info")?.int("h") ?: 0, filename = body, status = "sent"
-                )
-                db.upsertMessage(msg)
-                if (!historical) updatePreview(roomId, ts, "[动画表情]", sender, eventId)
-                if (!initial && sender != selfUserId) {
-                    pendingNotices.add(IncomingNotice(roomId, sender, "[动画表情]", ts, eventId))
-                }
-            }
+            "m.sticker" -> handleMessageEvent(roomId, ev, content.asSticker(), eventId, sender, ts, initial, selfUserId, historical)
             "m.room.encrypted" -> {
                 db.setEncrypted(roomId)
                 var shield: String? = null
@@ -1249,7 +1276,7 @@ class ChatRepository(context: Context) {
         val body = content.str("body") ?: content.str("filename") ?: ""
         val info = content.obj("info")
         val mediaUrl = content.obj("file")?.let { storeFile(it) } ?: content.str("url")?.takeIf { it.startsWith("mxc://") }
-        val filename = content.str("filename") ?: if (kind in setOf("image", "video", "file", "audio")) body else null
+        val filename = content.str("filename") ?: if (kind in setOf("image", "sticker", "video", "file", "audio")) body else null
         if (kind == "audio") info?.long("duration")?.takeIf { it > 0 }?.let { db.putMeta("duration:$eventId", it.toString()) }
         val message = Message(
             eventId = eventId, roomId = roomId, sender = sender, senderName = db.memberName(roomId, sender),
@@ -1278,6 +1305,7 @@ class ChatRepository(context: Context) {
         "m.notice" -> "notice"
         "m.emote" -> "emote"
         "m.image" -> "image"
+        "m.sticker" -> "sticker"
         "m.video" -> "video"
         "m.audio" -> "audio"
         "m.file" -> "file"
@@ -1292,7 +1320,7 @@ class ChatRepository(context: Context) {
         "audio" -> "[语音]"
         "file" -> "[文件] ${filename ?: body}".trim()
         "encrypted" -> "[加密消息]"
-        "sticker" -> "[动画表情]"
+        "sticker" -> "[表情包]"
         else -> body.ifBlank { "[不支持的消息]" }
     }
 
@@ -1537,7 +1565,7 @@ class ChatRepository(context: Context) {
 
     private fun messageContent(m: Message, url: String?) = buildJsonObject {
             val media = m.kind in setOf("image", "file", "audio", "video", "sticker")
-            put("msgtype", if (!media) "m.text" else if (m.kind == "sticker") "m.image" else "m.${m.kind}")
+            put("msgtype", if (!media) "m.text" else "m.${m.kind}")
             put("body", m.body)
             m.html?.let { put("format", "org.matrix.custom.html"); put("formatted_body", it) }
             m.bundle?.let { put("ink.qingwu.forward", Json.parseToJsonElement(it)) }
@@ -1650,7 +1678,7 @@ class ChatRepository(context: Context) {
             check(api === client)
             upload(client, room, bytes, m.filename ?: "attachment", m.mime ?: "application/octet-stream")
         } else null
-        deliver(client, room, messageContent(m, url))
+        deliver(client, room, messageContent(if (item.sticker) m.copy(kind = "sticker") else m, url))
     }
 
     suspend fun saveImage(url: String, destination: Uri?) = withContext(Dispatchers.IO) {

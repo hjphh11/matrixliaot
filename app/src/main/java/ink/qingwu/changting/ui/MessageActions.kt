@@ -110,6 +110,19 @@ internal fun ReplyBar(quote: Quote, close: () -> Unit) {
 @Composable
 internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: String?, selecting: Boolean, jump: () -> Unit, action: (String) -> Unit, image: (String) -> Unit) {
     var menu by remember(m.eventId) { mutableStateOf(false) }
+    var recovering by remember(m.eventId) { mutableStateOf(false) }
+    var checking by remember(m.eventId) { mutableStateOf(false) }
+    if (m.kind == "encrypted") {
+        val repo = LocalRepo.current
+        LaunchedEffect(m.eventId) {
+            checking = true
+            try { repo.recoverMessage(m) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep manual recovery available when offline. */ }
+            finally { checking = false }
+        }
+    }
+    if (recovering) EncryptionPage(recovery = true) { recovering = false }
     var showSecurity by remember(m.eventId) { mutableStateOf(false) }
     if (showSecurity) AppDialog({ showSecurity = false }, title = { Text("端到端加密") },
         text = { Text("解密时的身份检查结果\n${m.shield}") },
@@ -121,7 +134,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
             else -> action(label)
         }
     }
-    val photo = m.kind == "image"
+    val photo = m.kind in setOf("image", "sticker")
     val caption = photo && m.filename != null && m.body != m.filename
     val anchor = remember(m.eventId) { mutableStateOf(Rect.Zero) }
     val hold = { if (!selecting) menu = true }
@@ -136,10 +149,11 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
         val gestures = Modifier
             .onGloballyPositioned { anchor.value = it.boundsInWindow() }
             .combinedClickable(onLongClickLabel = "消息操作", onLongClick = hold,
-                onClickLabel = if (photo) "查看大图" else null,
+                onClickLabel = if (photo) "查看大图" else if (m.kind == "encrypted") "恢复聊天记录" else null,
                 onClick = {
                     when {
                         selecting -> action("多选")
+                        m.kind == "encrypted" -> recovering = true
                         photo -> m.mediaUrl?.let(image)
                         m.kind == "video" -> video = true
                         m.kind == "file" -> action("保存文件")
@@ -156,7 +170,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                     Text(m.body.substringAfter('\n'), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 } else if (!photo || caption) {
                     val text = when (m.kind) {
-                        "encrypted" -> "🔒 暂无此消息的解密密钥"
+                        "encrypted" -> if (checking) "正在查找密钥…" else "🔒 暂时无法解密 · 点此恢复"
                         "file", "video" -> fileCardText(m)
                         "emote" -> "${if (mine) "我" else m.senderName} ${m.body}"
                         else -> m.body.ifBlank { "[空消息]" }
@@ -347,7 +361,7 @@ internal fun MessageActionDialog(message: Message, action: String, close: (Boole
     val repo = LocalRepo.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val photo = message.kind == "image"
+    val photo = message.kind in setOf("image", "sticker")
     val initial = if (photo && message.body == message.filename) "" else message.body
     var text by rememberSaveable(message.eventId) { mutableStateOf(initial) }
     var busy by remember { mutableStateOf(false) }

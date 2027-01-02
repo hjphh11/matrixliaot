@@ -156,6 +156,7 @@ data class PublicRoomsPage(
 data class SyncState(
     val connected: Boolean = false,
     val lastSyncAt: Long = 0L,
+    val attempt: Long = 0L,
     val error: String? = null
 )
 

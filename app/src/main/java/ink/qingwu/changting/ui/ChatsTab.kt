@@ -85,8 +85,8 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
                 AppSpinner()
             }
         }
-        AppRefreshList(Modifier.fillMaxWidth().weight(1f), contentPadding, onRefresh = {
-            if (!repo.refreshNow()) repo.actionMessage.value = "刷新失败：无法连接服务器"
+        AppRefreshList(Modifier.fillMaxWidth().weight(1f), contentPadding, pullFromTop = true, onRefresh = {
+            repo.actionMessage.value = if (repo.refreshNow()) "消息已更新" else "刷新失败，请检查网络后下拉重试"
         }) {
             if (rooms.isEmpty()) item {
                 EmptyState(if (query.isBlank()) "还没有聊天" else "未找到会话", null, Modifier.fillParentMaxHeight())

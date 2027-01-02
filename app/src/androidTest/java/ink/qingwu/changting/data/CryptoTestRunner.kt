@@ -15,6 +15,21 @@ class CryptoTestRunner : Instrumentation() {
         })
     }
 
+    private suspend fun checkSticker(alice: MatrixCrypto, bob: MatrixCrypto, a: MatrixApi, room: String) {
+        val sticker = buildJsonObject { put("body", "测试表情"); put("url", "mxc://test/sticker") }
+        val sealed = alice.encrypt(a, room, sticker, buildJsonObject { put("algorithm", MEGOLM) }, "m.sticker")
+        check("测试表情" !in sealed.toString())
+        val received = bob.decrypt(room, buildJsonObject {
+            put("type", "m.room.encrypted")
+            put("event_id", "$" + "sticker")
+            put("origin_server_ts", System.currentTimeMillis())
+            put("sender", "@alice:test")
+            put("content", sealed)
+        })
+        check(received?.str("msgtype") == "m.sticker" && received.str("url") == sticker.str("url"))
+        check(alice.identity(a, "@alice:test") == "未设置")
+    }
+
     private suspend fun exchange() {
         val rich = ink.qingwu.changting.ui.styledMessage("**粗体** 和 `code`", null)
         check(rich.text == "粗体 和 code" && rich.spanStyles.size >= 2) { "Markdown: $rich" }
@@ -55,6 +70,7 @@ class CryptoTestRunner : Instrumentation() {
             check(shield.isNotBlank())
             check(plainPreview("**项目进度**") == "项目进度")
             check(decoded.mentions("@bob:test") && !decoded.mentions("@alice:test") && decoded.richBody() != null)
+            checkSticker(alice, bob, a, room)
             check(decoded == source) { "Unable to decrypt" }
             val file = EncryptedMedia.upload(a, "attachment test".toByteArray())
             val bytes = requireNotNull(b.downloadMedia(requireNotNull(file.str("url"))))
@@ -71,6 +87,16 @@ class CryptoTestRunner : Instrumentation() {
                 check(fresh.cloud(b, "restore", secret).restored > 0) { "Cloud import failed" }
                 check(fresh.decrypt(room, event) == source)
             } finally { fresh.dispose() }
+            val partial = MatrixCrypto(targetContext, "@bob:test", "bob-partial")
+            try {
+                val id = checkNotNull(cipher.str("session_id"))
+                check(!partial.recoverSession(b, room, id))
+                partial.cloud(b, "resume", secret)
+                check(!partial.recoverSession(b, room, "missing"))
+                check(partial.recoverSession(b, room, id))
+                check(partial.decrypt(room, event) == source)
+                check(!partial.recoverSession(b, room, id))
+            } finally { partial.dispose() }
             val second = MatrixCrypto(targetContext, "@alice:test", "alice-2")
             val secondApi = MatrixApi(profile, Session("@alice:test", "alice-2", "alice-2", profile = profile))
             try {
@@ -130,6 +156,8 @@ class CryptoTestRunner : Instrumentation() {
                 check(alice.identity(a, "@alice:test", "fixture-password") == "已验证")
                 check(bob.identity(b, "@bob:test", "fixture-password") == "已验证")
                 pump(second, secondApi)
+                val aliceRecovery = alice.recoveryKey(true)
+                check(alice.cloud(a, "create", aliceRecovery).enabled)
                 val same = checkNotNull(alice.verify(a, "requestQr", "alice-2"))
                 pump(second, secondApi)
                 second.verify(secondApi, "accept", same.id)
@@ -143,6 +171,12 @@ class CryptoTestRunner : Instrumentation() {
                 second.verify(secondApi, "poll")
                 alice.verify(a, "poll")
                 check(second.identity(secondApi, "@alice:test") == "已验证")
+                repeat(4) { pump(alice, a); pump(second, secondApi) }
+                check(second.canSignContacts()) { "Missing signing key after verified device sync" }
+                check(second.cloud(secondApi, "status").localKey) { "Backup key not available after device verification" }
+                check(!second.cloud(secondApi, "status").enabled)
+                check(second.cloud(secondApi, "restore").enabled)
+                check(second.recoveryKey(false) == aliceRecovery)
                 suspend fun relay(c: MatrixCrypto, api: MatrixApi): VerificationFlow? {
                     val batch = api.sync(null, 0, "{}")
                     c.sync(api, buildJsonObject {

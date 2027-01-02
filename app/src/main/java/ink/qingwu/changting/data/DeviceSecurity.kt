@@ -40,9 +40,9 @@ internal class DeviceSecurity(private val user: String, private val device: Stri
     private var current: VerificationRequest? = null
     private var started = 0L
 
-    fun devices(api: MatrixApi, machine: OlmMachine): List<LoginDevice> {
-        val known = machine.getUserDevices(user, 0u).associateBy { it.deviceId }
-        return api.loginDevices().map {
+    fun devices(login: JsonArray, machine: OlmMachine?): List<LoginDevice> {
+        val known = machine?.getUserDevices(user, 0u).orEmpty().associateBy { it.deviceId }
+        return login.map {
             val d = it.jsonObject
             val id = requireNotNull(d.str("device_id"))
             val key = known[id]
@@ -79,7 +79,7 @@ internal class DeviceSecurity(private val user: String, private val device: Stri
         val initiating = action == "request" || action == "requestQr"
         if (initiating) {
             check(current == null && target != device)
-            val qr = action == "requestQr"
+            val qr = action == "requestQr" && machine.getIdentity(user, 0u) != null
             val offered = if (qr) methods else listOf("m.sas.v1")
             val result = requireNotNull(machine.requestVerificationWithDevice(user, requireNotNull(target), offered))
             begin(result.verification, qr)
@@ -147,8 +147,9 @@ internal class DeviceSecurity(private val user: String, private val device: Stri
         }
         if (sas == null) {
             val theirs = request.theirSupportedMethods().orEmpty()
-            val scan = "m.qr_code.show.v1" in theirs
-            val show = "m.qr_code.scan.v1" in theirs
+            val hasIdentity = machine.getIdentity(user, 0u) != null
+            val scan = hasIdentity && "m.qr_code.show.v1" in theirs
+            val show = hasIdentity && "m.qr_code.scan.v1" in theirs
             if (request.isReady() && preferQr && (scan || show) && action != "sas") {
                 return status("选择验证方式").copy(canScan = scan, canShow = show)
             }

@@ -562,8 +562,9 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
-    fun pendingEncrypted(): List<Message> = readableDatabase.rawQuery(
-        "SELECT messages.*,meta.value AS cipher FROM messages JOIN meta ON meta.key='cipher:'||event_id WHERE kind='encrypted' AND redacted=0", null
+    fun pendingEncrypted(room: String? = null): List<Message> = readableDatabase.rawQuery(
+        "SELECT messages.*,meta.value AS cipher FROM messages JOIN meta ON meta.key='cipher:'||event_id WHERE kind='encrypted' AND redacted=0" +
+            if (room == null) "" else " AND room_id=?", room?.let { arrayOf(it) }
     ).use { cursor -> buildList {
         while (cursor.moveToNext()) add(cursor.toMessage().copy(body = cursor.getString(cursor.getColumnIndexOrThrow("cipher"))))
     } }

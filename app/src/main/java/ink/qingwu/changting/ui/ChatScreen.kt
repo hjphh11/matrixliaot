@@ -353,19 +353,27 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         catch (e: Exception) { Toast.makeText(context, e.message ?: "原消息不可用", Toast.LENGTH_SHORT).show() }
         finally { if (jump == source) jump = null }
     }
-    BackHandler { if (selecting) selection = emptySet() else if (panel != 0) panel = 0 else onBack() }
+    fun navigateBack() {
+        when {
+            selecting -> selection = emptySet()
+            panel != 0 -> { panel = 0; focus.clearFocus(); keyboard?.hide() }
+            else -> { focus.clearFocus(); keyboard?.hide(); onBack() }
+        }
+    }
+    val gesture = backGesture(!selecting && panel == 0, ::navigateBack)
+    BackHandler(selecting || panel != 0, ::navigateBack)
 
-    Column(Modifier.fillMaxSize().background(WeColors.ChatBg).imePadding()) {
+    Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg).imePadding()) {
         WeTopBar(
             wideActions = !selecting,
             title = if (selecting) "已选择 ${selection.size} 条" else if (room?.encrypted == true) "🔒 $title" else title,
             subtitle = if (selecting) null else subtitle,
-            onBack = { if (selecting) selection = emptySet() else onBack() },
+            onBack = ::navigateBack,
             right = {
                 if (selecting) AppTextButton(onClick = { selection = emptySet() }) { Text("取消") }
                 else {
                     SearchToggle(false) { focus.clearFocus(); panel = 0; search = true }
-                    AppIconButton({ onOpenInfo(roomId) }) {
+                    AppIconButton({ panel = 0; focus.clearFocus(); keyboard?.hide(); onOpenInfo(roomId) }) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
                             contentDescription = "聊天信息",
@@ -580,6 +588,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     onTogglePanel = { which ->
                         voice = false
                         focus.clearFocus()
+                        keyboard?.hide()
                         panel = if (panel == which) 0 else which
                         if (which == 1 && panel == 0) historyScope.launch {
                             withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show()
@@ -762,6 +771,12 @@ internal fun ImageBubble(m: Message) {
         return
     }
     val ratio = if (m.width > 0 && m.height > 0) (m.width.toFloat() / m.height.toFloat()).coerceIn(0.45f, 2.2f) else 4f / 3f
+    if (m.kind == "sticker") {
+        MatrixImage(url, Modifier.size(124.dp), original = true, contentScale = ContentScale.Fit) {
+            AppSpinner(Modifier.size(20.dp), color = WeColors.TextHint, strokeWidth = 2.dp)
+        }
+        return
+    }
     val wDp = 168.dp
     val hDp = (168f / ratio).dp
     Box(
@@ -894,7 +909,8 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
     val prefs = remember { context.getSharedPreferences("emoji", 0) }
     var recent by remember { mutableStateOf(prefs.getString("recent", "").orEmpty().split(" ").filter { it.isNotBlank() }) }
     var favorites by remember { mutableStateOf(prefs.getString("favorites", "").orEmpty().split(" ").filter { it.isNotBlank() }) }
-    var category by remember { mutableIntStateOf(0) }
+    var category by remember { mutableIntStateOf(prefs.getInt("category", 0).coerceIn(0, 4)) }
+    LaunchedEffect(category) { prefs.edit().putInt("category", category).apply() }
     var search by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val tags = remember {
@@ -911,7 +927,7 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
                 Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
             }
             if (useMochi) MochiTabRow(
-                tabs = persistentListOf("全部", "收藏", "手势", "生活", "贴纸"),
+                tabs = persistentListOf("全部", "收藏", "手势", "生活", "表情包"),
                 selectedIndex = category, onSelect = { category = it; search = false; query = "" },
                 modifier = Modifier.weight(1f), scrollable = true
             ) else repeat(5) { index ->

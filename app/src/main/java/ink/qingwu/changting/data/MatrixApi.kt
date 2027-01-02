@@ -300,6 +300,13 @@ class MatrixApi(
         return Json.parseToJsonElement(String(raw.bytes)).jsonObject
     }
 
+    internal fun backupSession(version: String, room: String, id: String): JsonObject? {
+        val raw = send("GET", cs("/room_keys/keys/${enc(room)}/${enc(id)}?version=${enc(version)}"))
+        if (raw.code == 404 && errorFrom(raw).errcode == "M_NOT_FOUND") return null
+        if (raw.code !in 200..299) throw errorFrom(raw)
+        return Json.parseToJsonElement(String(raw.bytes)).jsonObject
+    }
+
     internal fun backupKeys(version: String, upload: String? = null): JsonObject {
         val raw = send(if (upload == null) "GET" else "PUT", cs("/room_keys/keys?version=${enc(version)}"), upload)
         if (raw.code !in 200..299) throw errorFrom(raw)

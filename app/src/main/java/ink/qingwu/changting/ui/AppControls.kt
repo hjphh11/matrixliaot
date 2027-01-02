@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import ui.feice.mochi.effect.overscroll.rememberMochiOverscrollEffect
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -189,10 +191,11 @@ internal fun AppRefreshList(
     modifier: Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     onRefresh: (suspend () -> Unit)?,
+    pullFromTop: Boolean = false,
     content: LazyListScope.() -> Unit
 ) {
     val state = rememberLazyListState()
-    if (useMochi) {
+    if (useMochi && !pullFromTop) {
         val overscroll = rememberMochiOverscrollEffect()
         val refresh = rememberMochiRefreshState(overscroll, state, onRefresh)
         Box(modifier) {
@@ -203,12 +206,22 @@ internal fun AppRefreshList(
     } else if (onRefresh != null) {
         val scope = rememberCoroutineScope()
         var refreshing by remember { mutableStateOf(false) }
+        val pullState = rememberPullToRefreshState()
         PullToRefreshBox(refreshing, {
-            if (!refreshing) scope.launch {
+            if (!refreshing) {
                 refreshing = true
-                try { onRefresh() } finally { refreshing = false }
+                scope.launch {
+                    try {
+                        val start = android.os.SystemClock.elapsedRealtime()
+                        onRefresh()
+                        kotlinx.coroutines.delay((500 - (android.os.SystemClock.elapsedRealtime() - start)).coerceAtLeast(0))
+                    } finally { refreshing = false }
+                }
             }
-        }, modifier) {
+        }, modifier, state = pullState, indicator = {
+            PullToRefreshDefaults.Indicator(modifier = Modifier.align(Alignment.TopCenter), isRefreshing = refreshing, state = pullState,
+                containerColor = WeColors.ChatBg, color = WeColors.Action)
+        }) {
             LazyColumn(Modifier.fillMaxSize(), state, contentPadding, content = content)
         }
     } else LazyColumn(modifier, state, contentPadding, content = content)

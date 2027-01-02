@@ -22,6 +22,24 @@ internal class CloudBackup(folder: File) {
 
     fun isEnabled() = enabled.exists()
 
+    private fun unpack(key: BackupRecoveryKey, room: String, id: String, session: JsonObject?): JsonObject? = runCatching {
+        val box = requireNotNull(session?.obj("session_data"))
+        val json = key.decryptV1(requireNotNull(box.str("ephemeral")), requireNotNull(box.str("mac")),
+            requireNotNull(box.str("ciphertext")))
+        val data = Json.parseToJsonElement(json).jsonObject
+        JsonObject(data + mapOf("room_id" to JsonPrimitive(room), "session_id" to JsonPrimitive(id)))
+    }.getOrNull()
+
+    fun importSession(machine: OlmMachine, version: String, room: String, id: String, box: JsonObject): Boolean {
+        if (!isEnabled()) return false
+        val saved = machine.getBackupKeys() ?: return false
+        if (saved.backupVersion() != version) return false
+        val clear = unpack(saved.recoveryKey(), room, id, box) ?: return false
+        val result = machine.importRoomKeysFromBackup(JsonArray(listOf(clear)).toString(), version,
+            object : ProgressListener { override fun onProgress(progress: Int, total: Int) = Unit })
+        return result.imported > 0
+    }
+
     fun automatic(api: MatrixApi, machine: OlmMachine) {
         if (!enabled.exists()) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -59,11 +77,16 @@ internal class CloudBackup(folder: File) {
         }
         val version = remote?.str("version")
         val publicKey = remote?.obj("auth_data")?.str("public_key")
+        check(remote == null || (!version.isNullOrBlank() && !publicKey.isNullOrBlank() &&
+            remote.str("algorithm") == "m.megolm_backup.v1.curve25519-aes-sha2")) {
+            "服务器备份信息不完整或格式不受支持，请在原设备检查备份"
+        }
         val matches = local != null && version != null && saved.backupVersion() == version &&
             local.megolmV1PublicKey().publicKey == publicKey
         if (action !in listOf("status", "pause")) {
             check(version != null) { "没有可用的云备份" }
-            val key = if (secret != null) BackupRecoveryKey.fromBase58(secret.trim()) else
+            val key = if (secret != null) try { BackupRecoveryKey.fromBase58(secret.trim()) }
+            catch (_: Exception) { error("恢复密钥格式无效，请粘贴原设备保存的完整恢复密钥") } else
                 checkNotNull(local?.takeIf { matches }) { "备份版本已变化，请重新输入恢复密钥" }
             val public = key.megolmV1PublicKey()
             check(remote.str("algorithm") == public.backupAlgorithm && public.publicKey == publicKey) {
@@ -88,14 +111,9 @@ internal class CloudBackup(folder: File) {
                 }
                 for ((room, data) in rooms) {
                     for ((id, session) in data.objOrNull()?.obj("sessions").orEmpty()) {
-                        val clear = runCatching {
-                            val box = requireNotNull(session.objOrNull()?.obj("session_data"))
-                            val json = key.decryptV1(requireNotNull(box.str("ephemeral")),
-                                requireNotNull(box.str("mac")), requireNotNull(box.str("ciphertext")))
-                            Json.parseToJsonElement(json).jsonObject
-                        }.getOrNull()
+                        val clear = unpack(key, room, id, session.objOrNull())
                         if (clear == null) { skipped++; continue }
-                        batch.add(JsonObject(clear + mapOf("room_id" to JsonPrimitive(room), "session_id" to JsonPrimitive(id))))
+                        batch.add(clear)
                         if (batch.size == 100) flush()
                     }
                 }
@@ -103,7 +121,8 @@ internal class CloudBackup(folder: File) {
             }
             if (!enabled.exists()) check(enabled.createNewFile())
             // Bound sync work. The SDK retains unacknowledged batches for the next attempt.
-            for (batchIndex in 0 until (if (action == "sync") 1 else 10)) {
+            // A later upload failure must not mask a successful import or block local decryption.
+            for (batchIndex in 0 until when (action) { "restore" -> 0; "sync" -> 1; else -> 10 }) {
                 val request = machine.backupRoomKeys() as? Request.KeysBackup ?: break
                 check(request.version == version)
                 val payload = Json.parseToJsonElement(request.rooms).jsonObject

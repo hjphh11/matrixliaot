@@ -36,6 +36,12 @@ class Handler(BaseHTTPRequestHandler):
             if user not in versions:
                 return self.respond({"errcode": "M_NOT_FOUND"}, 404)
             return self.respond(versions[user])
+        if "/room_keys/keys/" in path:
+            room, sid = path.split("/room_keys/keys/", 1)[1].split("/", 1)
+            box = backups.get(user, {}).get(room, {}).get("sessions", {}).get(sid)
+            if box is None:
+                return self.respond({"errcode": "M_NOT_FOUND"}, 404)
+            return self.respond(box)
         if path.endswith("/room_keys/keys"):
             rooms = backups.setdefault(user, {})
             if self.command == "PUT":
@@ -91,7 +97,11 @@ class Handler(BaseHTTPRequestHandler):
         if "/sendToDevice/" in path:
             for uid, ids in body["messages"].items():
                 for did, content in ids.items():
-                    inbox.setdefault(did, []).append({"type": path.split("/")[-2], "sender": user, "content": content})
+                    targets = list(devices.get(uid, {})) if did == "*" else [did]
+                    for target in targets:
+                        if uid == user and target == device:
+                            continue
+                        inbox.setdefault(target, []).append({"type": path.split("/")[-2], "sender": user, "content": content})
             return self.respond({})
         if path.endswith("/joined_members"):
             return self.respond({"joined": {uid: {} for uid in devices}})

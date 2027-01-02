@@ -21,7 +21,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -96,12 +95,12 @@ fun MeTab(contentPadding: PaddingValues) {
         if (page == SettingsPage.MAIN || page == SettingsPage.STORAGE) usage = repo.storageUsage()
     }
     val back: () -> Unit = { expanded = false; page = SettingsPage.MAIN }
-    BackHandler(enabled = page != SettingsPage.MAIN, onBack = back)
-    Column(Modifier.fillMaxSize().background(WeColors.ChatBg)) {
-        WeTopBar(page.title, onBack = if (page == SettingsPage.MAIN) null else back)
-        val states = rememberSaveableStateHolder()
-        states.SaveableStateProvider(page.name) {
-            val visible = page
+    val gesture = backGesture(page != SettingsPage.MAIN, back)
+    val states = rememberSaveableStateHolder()
+    PageTransition(page, { if (it == SettingsPage.MAIN) 0 else 1 }) { visible ->
+        Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg)) {
+        WeTopBar(visible.title, onBack = if (visible == SettingsPage.MAIN) null else back)
+        states.SaveableStateProvider(visible.name) {
             if (visible == SettingsPage.FAVORITES) FavoritesPage(contentPadding)
             else Column(Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState())) {
                 when (visible) {
@@ -341,6 +340,7 @@ fun MeTab(contentPadding: PaddingValues) {
                 }
             }
         }
+    }
     }
 
     if (confirmLogout) {

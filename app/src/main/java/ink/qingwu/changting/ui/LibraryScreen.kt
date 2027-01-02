@@ -76,7 +76,7 @@ internal fun FavoritesPage(padding: PaddingValues = PaddingValues(0.dp), send: (
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(m.senderName, color = WeColors.TextSecondary, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    if (m.kind == "image") {
+                    if (m.kind in setOf("image", "sticker")) {
                         AsyncImage(library.attachment(item), "收藏的图片", Modifier.fillMaxWidth().heightIn(max = 260.dp),
                             contentScale = ContentScale.Fit)
                     }
@@ -113,23 +113,43 @@ internal fun StickerPanel(send: (SavedItem) -> Unit) {
     val context = LocalContext.current
     val items = savedItems(true)
     var removing by remember { mutableStateOf<SavedItem?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch {
-            try { library.importImage(uri) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Toast.makeText(context, e.message ?: "添加失败", Toast.LENGTH_SHORT).show() }
+    var importing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            importing = true
+            var added = 0
+            try {
+                for (uri in uris.distinct()) {
+                    try { library.importImage(uri); added++ }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { continue }
+                }
+                val failed = uris.distinct().size - added
+                Toast.makeText(context, if (failed == 0) "已添加 $added 个表情包"
+                    else "已添加 $added 个，$failed 个无法读取，请检查图片格式和大小", Toast.LENGTH_LONG).show()
+            } finally { importing = false }
         }
     }
     LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxWidth().height(minOf(258.dp, LocalConfiguration.current.screenHeightDp.dp * .38f)),
         contentPadding = PaddingValues(8.dp)) {
         item {
-            Box(Modifier.aspectRatio(1f).clickable { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
-                Text("＋ 添加", color = WeColors.Action)
+            Box(Modifier.aspectRatio(1f).clickable(enabled = !importing) { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
+                Text(if (importing) "添加中…" else "＋ 添加", color = WeColors.Action)
             }
         }
         items(items, key = { it.id }) { item ->
-            AsyncImage(library.attachment(item), "点按发送，长按移除", Modifier.aspectRatio(1f).padding(5.dp)
-                .combinedClickable(onClick = { send(item) }, onLongClick = { removing = item }), contentScale = ContentScale.Fit)
+            var failed by remember(item.added) { mutableStateOf(false) }
+            var attempt by remember { mutableIntStateOf(0) }
+            Box(Modifier.aspectRatio(1f).padding(4.dp).clip(RoundedCornerShape(12.dp))
+                .combinedClickable(onClick = {
+                    if (failed) { failed = false; attempt++ } else send(item)
+                }, onLongClick = { removing = item }), contentAlignment = Alignment.Center) {
+                if (failed) Text("点按重试", color = WeColors.Action, fontSize = 13.sp)
+                else key(attempt, item.added) {
+                    AsyncImage(library.attachment(item), "点按发送，长按移除", Modifier.fillMaxSize(),
+                        onError = { failed = true }, contentScale = ContentScale.Fit)
+                }
+            }
         }
     }
     removing?.let { item ->
