@@ -95,17 +95,18 @@ fun MeTab(contentPadding: PaddingValues) {
     LaunchedEffect(page) {
         if (page == SettingsPage.MAIN || page == SettingsPage.STORAGE) usage = repo.storageUsage()
     }
-    val back: () -> Unit = { expanded = false; page = SettingsPage.MAIN }
+    val back: () -> Unit = { expanded = false; page = if (page == SettingsPage.HISTORY) SettingsPage.STORAGE else SettingsPage.MAIN }
     val gesture = backGesture(page != SettingsPage.MAIN, back)
     val states = rememberSaveableStateHolder()
-    PageTransition(page, { if (it == SettingsPage.MAIN) 0 else 1 }) { visible ->
+    PageTransition(page, { if (it == SettingsPage.MAIN) 0 else if (it == SettingsPage.HISTORY) 2 else 1 }) { visible ->
         Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg)) {
         WeTopBar(visible.title, onBack = if (visible == SettingsPage.MAIN) null else back)
         states.SaveableStateProvider(visible.name) {
-            if (visible == SettingsPage.FAVORITES) FavoritesPage(contentPadding)
+            if (visible == SettingsPage.HISTORY) HistoryManager(back, contentPadding) { usage = it }
+            else if (visible == SettingsPage.FAVORITES) FavoritesPage(contentPadding)
             else Column(Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState())) {
                 when (visible) {
-                    SettingsPage.FAVORITES -> Unit
+                    SettingsPage.FAVORITES, SettingsPage.HISTORY -> Unit
                     SettingsPage.SECURITY -> SecurityDevices(repo)
                     SettingsPage.PROFILE -> {
                         SectionGap()
@@ -201,7 +202,7 @@ fun MeTab(contentPadding: PaddingValues) {
                     }
                     SettingsPage.APPEARANCE -> AppearanceSettings()
                     SettingsPage.UPDATE -> UpdateSettings()
-                    SettingsPage.STORAGE -> StorageSettings(usage) { usage = it }
+                    SettingsPage.STORAGE -> StorageSettings(usage, { usage = it }) { page = SettingsPage.HISTORY }
                     SettingsPage.NOTIFICATIONS -> {
                         SectionGap()
                         SettingsGroup {
@@ -402,7 +403,7 @@ private fun InfoRow(label: String, value: String, valueColor: Color = WeColors.T
 }
 
 private enum class SettingsPage(val title: String) {
-    MAIN("设置"), FAVORITES("收藏"), APPEARANCE("界面外观"), PROFILE("个人资料"), SECURITY("安全与隐私"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
+    MAIN("设置"), FAVORITES("收藏"), APPEARANCE("界面外观"), PROFILE("个人资料"), SECURITY("安全与隐私"), NOTIFICATIONS("消息通知"), STORAGE("存储与聊天记录"), HISTORY("清理本机聊天记录"), SYNC("消息同步"), SERVER("服务器与协议"), UPDATE("检查更新")
 }
 
 @Composable

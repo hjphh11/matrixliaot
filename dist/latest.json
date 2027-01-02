@@ -1,25 +1,25 @@
 {
-  "versionCode": 23,
-  "versionName": "1.18.2",
-  "notes": "进群先显示最新消息。点击向上的未读浮窗可跳到首条未读，缺少历史时自动补载，失败后可重试。上翻时新消息不会打断阅读，点击右下角箭头即可回到最新。",
+  "versionCode": 24,
+  "versionName": "1.19.0",
+  "notes": "桥接表情可行内显示，已加载的表情支持离线复用。表情面板支持拖动展开，通讯录新增拼音索引和群聊入口。存储页展示设备空间、缓存与本地资源，聊天记录可按会话选择清理。",
   "variants": {
+    "arm64-v8a": {
+      "size": 9737723,
+      "sha256": "5d32c3d21742600315bc0fa6a10f4876b507f099139337b40868f6ef5237b274"
+    },
     "armeabi-v7a": {
-      "size": 9429925,
-      "sha256": "17edf112aa07dd05d8042d968a0d8015bd3530b1a4299b86dba3c963234f117c"
+      "size": 9566505,
+      "sha256": "39b1fa2dabc1d304a62268c34b6982a6cb5e6d16daa2dc24c7cab9143bbffd3b"
     },
     "x86": {
-      "size": 10134809,
-      "sha256": "2d29c935cd47c596b070a83e33e4f97b3177b9b277f8cc8ff4fdf319bcf5357e"
+      "size": 10271389,
+      "sha256": "62e6de3579c08503356371f6cb02fff2a4dc46fc8b661cb7b9d3b6b83281803b"
     },
     "x86_64": {
-      "size": 9900510,
-      "sha256": "f8d99e37d7a3ef3a08af51599e24d56ebe77d533cb5f6b779d72a8eae5768e7c"
-    },
-    "arm64-v8a": {
-      "size": 9601139,
-      "sha256": "fb95c28f28ce2fadf4d518b5ff5aab6f7a2de0742e447285b8c6a9fc8e0ecec8"
+      "size": 10037094,
+      "sha256": "3405994aeb35d356b53c26bcbeaebfec794dabceca3456721e9902d536a32842"
     }
   },
-  "size": 28597911,
-  "sha256": "938aad3233c0b502f33d76af08dc1a18b302e417fc2cd8970d28d5b02c36618a"
+  "size": 28734491,
+  "sha256": "6a6e5fea645840ff001ff38ed4a3ab4919651cab33340b88d5877462db1dc049"
 }

@@ -38,6 +38,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -165,9 +166,15 @@ class ChatRepository(context: Context) {
         else storeFile(EncryptedMedia.upload(client, bytes))
 
     private suspend fun download(client: MatrixApi, url: String, thumb: Int? = null): ByteArray? {
-        if (!url.startsWith("secure:")) return client.downloadMedia(url, thumb)
+        val cache = media?.takeIf { client === api }
+        if (!url.startsWith("secure:")) {
+            return if (thumb != null || cache == null) client.downloadMedia(url, thumb)
+            else cache.original(url) { client.downloadMedia(url) }
+        }
         val file = Json.parseToJsonElement(db.getMeta(url) ?: return null).jsonObject
-        val bytes = client.downloadMedia(file.str("url") ?: return null) ?: return null
+        val uri = file.str("url") ?: return null
+        val bytes = (if (cache == null) client.downloadMedia(uri)
+            else cache.original("cipher/$url") { client.downloadMedia(uri) }) ?: return null
         return EncryptedMedia.decrypt(file, bytes)
     }
     private var syncJob: Job? = null
@@ -1109,10 +1116,30 @@ class ChatRepository(context: Context) {
 
     // ------------------------------------------------------------------ 事件解析
 
+    private fun rememberEmojiPack(room: String, state: String, content: JsonObject) {
+        val key = "emoji:${room.length}:$room"
+        val packs = db.getMeta(key)?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty().toMutableMap()
+        packs.remove(state)
+        val images = content.obj("images").orEmpty().entries.take(512).mapNotNull { (name, entry) ->
+            val uri = (entry as? JsonObject)?.str("url") ?: return@mapNotNull null
+            if (name.length > 64 || uri.length > 512 || !uri.startsWith("mxc://")) null
+            else ":${name.trim(':')}:" to JsonPrimitive(uri)
+        }.toMap()
+        if (images.isNotEmpty() && packs.size < 32) packs[state] = JsonObject(images)
+        db.putMeta(key, JsonObject(packs).toString())
+    }
+
+    internal fun emojiAliases(room: String): Map<String, String> {
+        val raw = db.getMeta("emoji:${room.length}:$room") ?: return emptyMap()
+        return Json.parseToJsonElement(raw).jsonObject.values.flatMap { it.jsonObject.entries }
+            .associate { it.key to it.value.jsonPrimitive.content }
+    }
+
     private fun applyStateEvent(roomId: String, ev: JsonObject) {
         val type = ev.str("type") ?: return
         val content = ev.obj("content") ?: return
         when (type) {
+            "im.ponies.room_emotes", "m.room.emotes" -> rememberEmojiPack(roomId, ev.str("state_key").orEmpty(), content)
             "m.room.name" -> db.updateExplicitName(roomId, content.str("name")?.trim() ?: "")
             "m.room.avatar" -> db.setAvatar(roomId, content.str("url"))
             "m.room.pinned_events" -> rememberPins(roomId, content)
@@ -1158,6 +1185,7 @@ class ChatRepository(context: Context) {
         if (!historical) ev.obj("unsigned")?.str("transaction_id")?.let { txn -> db.deleteLocalEcho(txn) }
 
         when (type) {
+            "im.ponies.room_emotes", "m.room.emotes" -> if (!historical) applyStateEvent(roomId, ev)
             "m.room.avatar" -> if (!historical) db.setAvatar(roomId, content.str("url"))
             "m.room.pinned_events" -> if (!historical) rememberPins(roomId, content)
             "m.room.member" -> handleMemberEvent(roomId, ev, content, eventId, sender, ts, initial, selfUserId)
@@ -1692,7 +1720,7 @@ class ChatRepository(context: Context) {
 
     suspend fun attachmentBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
         when {
-            url.startsWith("mxc://") || url.startsWith("secure:") -> media?.originalImage(url) ?: api?.let { download(it, url) }
+            url.startsWith("mxc://") || url.startsWith("secure:") -> api?.let { download(it, url) }
             url.startsWith("file://") -> readLocalBytes(url)
             else -> null
         } ?: error("无法下载附件")
@@ -1723,7 +1751,7 @@ class ChatRepository(context: Context) {
 
     suspend fun saveImage(url: String, destination: Uri?) = withContext(Dispatchers.IO) {
         val bytes = when {
-            url.startsWith("mxc://") || url.startsWith("secure:") -> media?.originalImage(url) ?: api?.let { download(it, url) }
+            url.startsWith("mxc://") || url.startsWith("secure:") -> api?.let { download(it, url) }
             url.startsWith("file://") -> readLocalBytes(url)
             else -> null
         } ?: error("无法读取图片")
@@ -2207,7 +2235,14 @@ class ChatRepository(context: Context) {
 
     suspend fun clearHistories(ids: Set<String>) = withContext(Dispatchers.IO) {
         historyLock.withLock {
-            db.transaction { ids.forEach { db.clearRoomHistory(it, keepPinned = true) } }
+            db.transaction {
+                ids.forEach { room ->
+                    db.clearRoomHistory(room, keepPinned = true, sentOnly = true)
+                    db.lastVisible(room)?.let { last ->
+                        db.updateRoomLast(room, last.ts, previewFor(last.kind, last.body, last.filename), last.sender, last.eventId)
+                    }
+                }
+            }
             messageRevision.update { it + 1 }
             refreshFromDb()
         }
@@ -2311,9 +2346,21 @@ class ChatRepository(context: Context) {
         val cache = media
         val path = appContext.getDatabasePath(db.databaseName).path
         val count = db.messageCount()
+        val disk = android.os.StatFs(appContext.dataDir.path)
+        val app = runCatching {
+            val manager = appContext.getSystemService(android.app.usage.StorageStatsManager::class.java)
+            val stats = manager.queryStatsForUid(android.os.storage.StorageManager.UUID_DEFAULT, android.os.Process.myUid())
+            stats.appBytes + stats.dataBytes
+        }.getOrElse {
+            File(appContext.applicationInfo.sourceDir).length() +
+                appContext.dataDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
         StorageUsage(
             listOf("", "-wal", "-journal").sumOf { File(path + it).length() },
-            count, cache?.size(MediaKind.AVATAR) ?: 0L, cache?.size(MediaKind.IMAGE) ?: 0L
+            count, cache?.size(MediaKind.AVATAR) ?: 0L, cache?.size(MediaKind.IMAGE) ?: 0L,
+            appContext.noBackupFilesDir.listFiles().orEmpty().filter { it.name.startsWith("library-") }
+                .sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } },
+            app, disk.totalBytes, disk.availableBytes
         )
     }
 
@@ -2333,7 +2380,9 @@ class ChatRepository(context: Context) {
             try {
                 when {
                     url.startsWith("file://") -> readLocalBytes(url)?.let { decodeImage(it, maxDim) }
-                    url.startsWith("mxc://") || url.startsWith("secure:") -> cache.load(url, kind, thumbPx,
+                    url.startsWith("secure:") || (url.startsWith("mxc://") && thumbPx == null) ->
+                        download(client, url)?.let { decodeImage(it, maxDim) }
+                    url.startsWith("mxc://") -> cache.load(url, kind, thumbPx,
                         fetch = { download(client, url, thumbPx) },
                         decode = { decodeImage(it, maxDim) })
                     else -> null

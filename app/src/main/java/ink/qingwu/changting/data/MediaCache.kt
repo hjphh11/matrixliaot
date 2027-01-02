@@ -18,9 +18,14 @@ data class StorageUsage(
     val historyBytes: Long,
     val messageCount: Long,
     val avatarBytes: Long,
-    val imageBytes: Long
+    val imageBytes: Long,
+    val resourceBytes: Long,
+    val appBytes: Long,
+    val capacity: Long,
+    val available: Long
 ) {
-    val totalBytes get() = historyBytes + avatarBytes + imageBytes
+    val cacheBytes get() = avatarBytes + imageBytes
+    val totalBytes get() = maxOf(appBytes, historyBytes + cacheBytes + resourceBytes)
 }
 
 /** One private cache per login. Disk operations run on Dispatchers.IO. */
@@ -28,7 +33,10 @@ internal class MediaCache(private val root: File) {
     private val memory = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
-    fun trimMemory() = memory.evictAll()
+    private val originals = object : LruCache<String, ByteArray>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    fun trimMemory() { memory.evictAll(); originals.evictAll() }
 
     private val locks = Array(16) { Mutex() }
     private val revision = AtomicInteger()
@@ -44,13 +52,14 @@ internal class MediaCache(private val root: File) {
     fun clear(kind: MediaKind): Boolean = synchronized(disk) {
         revision.incrementAndGet()
         memory.snapshot().keys.filter { it.startsWith(kind.folder + "/") }.forEach { memory.remove(it) }
+        if (kind == MediaKind.IMAGE) originals.evictAll()
         folder(kind).deleteRecursively()
     }
 
     fun dispose() = synchronized(disk) {
         revision.incrementAndGet()
         disposed = true
-        memory.evictAll()
+        trimMemory()
         root.deleteRecursively()
     }
 
@@ -61,7 +70,7 @@ internal class MediaCache(private val root: File) {
     }
 
     fun saveUpload(url: String, bytes: ByteArray, kind: MediaKind = MediaKind.IMAGE) = synchronized(disk) {
-        if (!disposed) {
+        if (!disposed && !url.startsWith("secure:")) {
             try {
                 store(fileFor(kind, "${kind.folder}/0/$url"), bytes, kind.maxMiB * 1024L * 1024L)
             } catch (_: IOException) {
@@ -70,9 +79,26 @@ internal class MediaCache(private val root: File) {
         }
     }
 
-    fun originalImage(url: String): ByteArray? {
-        val file = fileFor(MediaKind.IMAGE, "${MediaKind.IMAGE.folder}/0/$url")
-        return try { if (file.isFile) file.readBytes() else null } catch (_: IOException) { null }
+    // Secure entries contain only the encrypted transport bytes. Never persist cleartext.
+    suspend fun original(url: String, fetch: suspend () -> ByteArray?): ByteArray? {
+        val version = revision.get()
+        val key = memoryKey(url, MediaKind.IMAGE, null)
+        return locks[key.hashCode() and 15].withLock {
+            originals.get(key)?.let { return@withLock it }
+            val file = fileFor(MediaKind.IMAGE, key)
+            val local = try { if (file.isFile) file.readBytes() else null } catch (_: IOException) { null }
+            val bytes = local ?: fetch() ?: return@withLock null
+            synchronized(disk) {
+                if (!disposed && version == revision.get()) {
+                    if (bytes.size <= originals.maxSize()) originals.put(key, bytes)
+                    if (local != null) file.setLastModified(System.currentTimeMillis())
+                    else try {
+                        store(file, bytes, MediaKind.IMAGE.maxMiB * 1024L * 1024)
+                    } catch (_: IOException) { /* Still serve the in-memory result. */ }
+                }
+            }
+            bytes
+        }
     }
 
     private fun memoryKey(url: String, kind: MediaKind, pixels: Int?) = "${kind.folder}/${pixels ?: 0}/$url"
@@ -93,7 +119,7 @@ internal class MediaCache(private val root: File) {
             val source = if (!file.exists() && pixels != null)
                 fileFor(kind, "${kind.folder}/0/$url") else file
             val cached = try {
-                if (source.isFile) decode(source.readBytes()) else null
+                if (!url.startsWith("secure:") && source.isFile) decode(source.readBytes()) else null
             } catch (_: IOException) { null }
             val bytes = if (cached == null) fetch() ?: return@withLock null else null
             val bitmap = cached ?: decode(requireNotNull(bytes)) ?: return@withLock null
@@ -101,7 +127,7 @@ internal class MediaCache(private val root: File) {
                 if (!disposed && revision.get() == version) {
                     memory.put(key, bitmap)
                     if (bytes == null) source.setLastModified(System.currentTimeMillis())
-                    else try {
+                    else if (!url.startsWith("secure:")) try {
                         store(file, bytes, kind.maxMiB * 1024L * 1024L)
                     } catch (_: IOException) {
                         // A full or evicted cache must not prevent displaying the downloaded bitmap.

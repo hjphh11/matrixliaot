@@ -9,10 +9,13 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import ink.qingwu.changting.data.SavedItem
 import androidx.core.content.FileProvider
 import java.io.File
-import ui.feice.mochi.basic.MochiTabRow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.core.animateDpAsState
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
-import kotlinx.collections.immutable.persistentListOf
+
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.foundation.border
@@ -1036,36 +1039,58 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
     }
     val groups = listOf(EMOJIS, favorites, EMOJIS.subList(34, 43), EMOJIS.drop(43))
     val labels = listOf("所有表情", "收藏", "手势", "生活")
+    val stickers = savedItems(true)
+    val packs = remember(stickers) { stickers.chunked(24) }
+    val library = LocalRepo.current.library
+    var expanded by remember { mutableStateOf(false) }
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val height by animateDpAsState(when {
+        search -> minOf(156.dp, screen * .24f)
+        expanded -> screen * .60f
+        else -> minOf(260.dp, screen * .35f)
+    }, label = "表情高度")
+    val focus = LocalFocusManager.current
     Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppIconButton({ search = !search; query = "" }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIconButton({ search = !search; query = ""; focus.clearFocus() }) {
                 Icon(Icons.Outlined.Search, "搜索表情", tint = if (search) WeColors.Action else WeColors.TextPrimary)
             }
-            if (useMochi) MochiTabRow(
-                tabs = persistentListOf("全部", "收藏", "手势", "生活", "表情包"),
-                selectedIndex = category, onSelect = { category = it; search = false; query = "" },
-                modifier = Modifier.weight(1f), scrollable = true
-            ) else repeat(5) { index ->
-                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(9.dp))
-                    .background(if (!search && category == index) WeColors.Divider else Color.Transparent)
-                    .clickable { category = index; search = false; query = "" }, contentAlignment = Alignment.Center) {
-                    when (index) {
-                        0 -> Icon(Icons.Outlined.Mood, "所有表情", Modifier.size(27.dp))
-                        1 -> Icon(Icons.Outlined.FavoriteBorder, "收藏")
-                        4 -> Icon(Icons.Outlined.Collections, "表情包", tint = if (category == 4) WeColors.Action else WeColors.TextPrimary)
-                        else -> Text(if (index == 2) "👌" else "🌹", fontSize = 22.sp)
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(4 + maxOf(1, packs.size)) { index ->
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (!search && category == index) WeColors.ActionSurface else Color.Transparent)
+                        .clickable { category = index; search = false; query = ""; focus.clearFocus() }, contentAlignment = Alignment.Center) {
+                        when (index) {
+                            0 -> Icon(Icons.Outlined.Mood, "所有表情", tint = if (category == index) WeColors.Action else WeColors.TextPrimary)
+                            1 -> Icon(Icons.Outlined.FavoriteBorder, "收藏")
+                            2, 3 -> Text(if (index == 2) "👌" else "🌹", fontSize = 22.sp)
+                            else -> {
+                                val cover = packs.getOrNull(index - 4)?.firstOrNull()
+                                if (cover == null) Icon(Icons.Outlined.Collections, "表情包")
+                                else coil.compose.AsyncImage(library.attachment(cover), "表情包 ${index - 3}", Modifier.size(32.dp))
+                            }
+                        }
                     }
                 }
             }
             AppIconButton(erase) { Icon(Icons.AutoMirrored.Outlined.Backspace, "退格") }
         }
+        if (!search) Box(Modifier.fillMaxWidth().height(24.dp)
+            .pointerInput(Unit) {
+                var delta = 0f
+                detectVerticalDragGestures(onDragStart = { delta = 0f }, onDragEnd = {
+                    if (kotlin.math.abs(delta) > 12.dp.toPx()) expanded = delta < 0
+                }) { change, dy -> change.consume(); delta += dy }
+            }.clickable { expanded = !expanded }, contentAlignment = Alignment.Center) {
+            Spacer(Modifier.size(38.dp, 4.dp).background(WeColors.TextSecondary.copy(alpha = .55f), CircleShape))
+        }
         if (search) SearchField(query, "搜索表情，例如 笑、点赞") { query = it }
         WeDivider()
-        val visibleCategory = category
+        val visibleCategory = category.coerceAtMost(3 + maxOf(1, packs.size))
         key(visibleCategory, search, query) {
             val cell = (44f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
-            if (visibleCategory == 4 && !search) StickerPanel(send)
-            else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(minOf(if (search) 156.dp else 258.dp, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .38f)),
+            if (visibleCategory >= 4 && !search) StickerPanel(send, packs.getOrNull(visibleCategory - 4).orEmpty(), height)
+            else LazyVerticalGrid(columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxWidth().height(height),
                 contentPadding = PaddingValues(horizontal = 8.dp)) {
                 fun section(title: String, list: List<String>) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -1091,7 +1116,7 @@ private fun EmojiPanel(send: (SavedItem) -> Unit, onPick: (String) -> Unit, eras
                     section(if (matches.isEmpty()) "未找到表情" else "搜索结果", matches)
                 } else if (visibleCategory in groups.indices) {
                     if (visibleCategory == 0 && recent.isNotEmpty()) section("最近使用", recent)
-                    section(labels[visibleCategory], groups[visibleCategory])
+                    section(if (visibleCategory == 1 && favorites.isEmpty()) "长按任意表情即可收藏" else labels[visibleCategory], groups[visibleCategory])
                 }
             }
         }

@@ -147,6 +147,23 @@ def build_initial_sync():
             "m.relates_to": {"m.in_reply_to": {"event_id": "$lobby_m4"}}}, now - 33 * minute),
     ]
 
+    if os.environ.get("MOCK_EMOJI_QA"):
+        from pathlib import Path
+        image = Path(__file__).resolve().parents[1] / "app/src/main/res/drawable-nodpi/qq_caigou.png"
+        MEDIA["qa_sticker"] = (image.read_bytes(), "image/png")
+        for i, name in enumerate("安白陈董方高韩江李马宁欧彭任孙王徐杨赵"):
+            lobby_state.append(member(f"@qa{i}:{SERVER}", name + "同学", "join", now - day))
+        for i, content in enumerate([
+            {"msgtype": "m.text", "body": "难道新加坡IP热度这么高了吗:qq_caigou:"},
+            {"msgtype": "m.text", "body": "Matrix :test_dog: 你好\n保留 :unknown:",
+             "format": "org.matrix.custom.html",
+             "formatted_body": f'Matrix <img data-mx-emoticon src="mxc://{SERVER}/qa_sticker" alt=":test_dog:"> 你好<br>保留 :unknown:'},
+            {"body": "测试表情", "url": f"mxc://{SERVER}/qa_sticker",
+             "info": {"mimetype": "image/png", "w": 128, "h": 128}},
+        ]):
+            lobby_timeline.append(ev(f"$qa_{i}", "m.sticker" if i == 2 else "m.room.message",
+                                     f"@lin:{SERVER}", content, now - (3 - i) * minute))
+
     # Optional older timeline for verifying local paging across the 300-event boundary.
     history_count = min(3000, max(0, int(os.environ.get("MOCK_HISTORY_COUNT", "0"))))
     lobby_timeline[:0] = [

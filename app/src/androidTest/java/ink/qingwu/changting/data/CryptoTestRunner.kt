@@ -3,6 +3,7 @@ package ink.qingwu.changting.data
 import android.app.Instrumentation
 import android.os.Bundle
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
 /** Run against tools/crypto_test_server.py on the emulator host. Uses disposable devices only. */
@@ -30,7 +31,35 @@ class CryptoTestRunner : Instrumentation() {
         check(alice.identity(a, "@alice:test") == "未设置")
     }
 
+    private suspend fun checkMedia() {
+        val sources = mutableMapOf<String, String>()
+        val mixed = ink.qingwu.changting.ui.styledMessage("fallback",
+            """<mx-reply>旧引用</mx-reply>IP:qq_caigou:<br><img data-mx-emoticon src="mxc://example.org/dog" alt=":dog:">你好:unknown:<img src="https://example.org/a" alt="安全回退">""", sources)
+        check(sources.values.toList() == listOf("", "mxc://example.org/dog"))
+        check(mixed.text == "IP:qq_caigou:\n:dog:你好:unknown:安全回退")
+        val dir = java.io.File(targetContext.cacheDir, "cache-test-" + java.util.UUID.randomUUID())
+        try {
+            val a = MediaCache(java.io.File(dir, "a"))
+            val b = MediaCache(java.io.File(dir, "b"))
+            val key = "mxc://test/dog"
+            var downloads = 0
+            kotlinx.coroutines.coroutineScope {
+                repeat(8) { launch {
+                    check(a.original(key) { downloads++; kotlinx.coroutines.delay(20); byteArrayOf(1) }!!.single() == 1.toByte())
+                } }
+            }
+            check(downloads == 1)
+            check(b.original(key) { null } == null)
+            a.trimMemory()
+            val reopened = MediaCache(java.io.File(dir, "a"))
+            check(reopened.original(key) { error("unexpected download") }!!.single() == 1.toByte())
+            check(reopened.clear(MediaKind.IMAGE))
+            check(reopened.original(key) { null } == null)
+        } finally { dir.deleteRecursively() }
+    }
+
     private suspend fun exchange() {
+        checkMedia()
         val rich = ink.qingwu.changting.ui.styledMessage("**粗体** 和 `code`", null)
         check(rich.text == "粗体 和 code" && rich.spanStyles.size >= 2) { "Markdown: $rich" }
         val html = ink.qingwu.changting.ui.styledMessage("纯文本",

@@ -25,6 +25,12 @@
 -keep class com.google.zxing.ResultMetadataType { *; }
 -keep class com.google.zxing.common.HybridBinarizer { *; }
 -keep class com.google.zxing.qrcode.QRCodeReader { *; }
+-keep class ink.qingwu.changting.data.MediaCache { *; }
+-keep class ink.qingwu.changting.data.MediaKind { *; }
+-keep class kotlinx.coroutines.CoroutineScopeKt { *; }
+-keep class kotlinx.coroutines.DelayKt { *; }
+-keep class kotlin.io.FilesKt* { *; }
+-keep class kotlin.collections.ArraysKt* { *; }
 -keep class ink.qingwu.changting.data.BackupStatus { *; }
 -keep class ink.qingwu.changting.data.EncryptedMedia { *; }
 -keep class ink.qingwu.changting.data.JsonExtKt { *; }

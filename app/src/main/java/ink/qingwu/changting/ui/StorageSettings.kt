@@ -2,6 +2,9 @@ package ink.qingwu.changting.ui
 
 import ui.feice.mochi.list.MochiListRow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +50,7 @@ private val photoColor = Color(0xFF486FA3)
 private val avatarColor = Color(0xFFB57324)
 
 @Composable
-internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> Unit) {
+internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> Unit, manage: () -> Unit) {
     val repo = LocalRepo.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<MediaKind?>(null) }
@@ -62,43 +65,57 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
     SectionGap()
     SettingsGroup {
         Column(Modifier.fillMaxWidth().background(WeColors.ListBg).padding(16.dp)) {
-            Text("本机数据占用", fontSize = 14.sp, color = WeColors.TextSecondary)
-            Text(formatBytes(usage.totalBytes), color = WeColors.TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(WeColors.Divider)) {
-                listOf(usage.historyBytes to WeColors.Action, usage.imageBytes to photoColor,
-                    usage.avatarBytes to avatarColor).forEach { (size, color) ->
-                    if (size > 0) Spacer(Modifier.weight(size.toFloat() / usage.totalBytes).fillMaxHeight().background(color))
+            val other = (usage.capacity - usage.available - usage.totalBytes).coerceAtLeast(0L)
+            Text("设备可用 ${formatBytes(usage.available)} / ${formatBytes(usage.capacity)}", color = WeColors.TextSecondary, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(WeColors.Divider)) {
+                listOf(usage.totalBytes to WeColors.Action, other to avatarColor, usage.available to WeColors.Divider)
+                    .forEach { (size, color) ->
+                        if (size > 0) Spacer(Modifier.weight(size.toFloat() / usage.capacity).fillMaxHeight().background(color))
+                    }
+            }
+            Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf("长亭" to WeColors.Action, "其他" to avatarColor, "可用" to WeColors.Divider).forEach { (label, color) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.size(9.dp).background(color, CircleShape))
+                        Text(label, Modifier.padding(start = 5.dp), color = WeColors.TextSecondary, fontSize = 13.sp)
+                    }
                 }
             }
+            Text("长亭已用空间", color = WeColors.TextSecondary, fontSize = 14.sp)
+            Text(formatBytes(usage.totalBytes), color = WeColors.TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
         }
     }
     SectionHeader("聊天记录")
     SettingsGroup {
-        var managing by remember { mutableStateOf(false) }
-        if (managing) HistoryManager({ managing = false }, onChanged)
-        if (useMochi) MochiListRow(
-            title = "聊天数据库", subtitle = usage.messageCount.toString() + " 条消息",
-            value = formatBytes(usage.historyBytes), enabled = !clearing, chevron = true,
-            onClick = { managing = true }, leading = { Spacer(Modifier.size(9.dp).background(WeColors.Action, CircleShape)) }
-        ) else {
-            StorageRow("聊天数据库", usage.historyBytes, WeColors.Action, !clearing) { managing = true }
-            Text("已在本机保存 ${usage.messageCount} 条消息",
-                Modifier.padding(start = 36.dp, end = 16.dp, bottom = 16.dp),
-                fontSize = 13.sp, color = WeColors.TextSecondary)
+        Row(Modifier.fillMaxWidth().clickable(enabled = !clearing, onClick = manage).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.size(9.dp).background(WeColors.Action, CircleShape))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("聊天数据库", color = WeColors.TextPrimary, fontSize = 16.sp)
+                Text("${usage.messageCount} 条消息", color = WeColors.TextSecondary, fontSize = 13.sp)
+            }
+            Text(formatBytes(usage.historyBytes), color = WeColors.TextSecondary, fontSize = 14.sp)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 6.dp).size(19.dp), tint = WeColors.TextSecondary)
         }
     }
-    SectionHeader("可清理的缓存")
+    SectionHeader("可清理的缓存 · ${formatBytes(usage.cacheBytes)}")
     SettingsGroup {
-        StorageRow("聊天图片", usage.imageBytes, photoColor, !clearing) { confirm = MediaKind.IMAGE }
+        StorageRow("聊天媒体与表情", usage.imageBytes, photoColor, !clearing) { confirm = MediaKind.IMAGE }
         if (!useMochi) WeDivider(36.dp)
         StorageRow("头像", usage.avatarBytes, avatarColor, !clearing) { confirm = MediaKind.AVATAR }
     }
+    SectionHeader("本地资源与应用")
+    SettingsGroup {
+        StorageRow("收藏、表情原件与壁纸", usage.resourceBytes, WeColors.Action)
+        StorageRow("应用与其他数据", usage.totalBytes - usage.cacheBytes - usage.historyBytes - usage.resourceBytes, WeColors.TextSecondary)
+    }
+    Text("清理缓存不会删除收藏、壁纸、待发送内容或密钥。", Modifier.padding(16.dp), color = WeColors.TextSecondary, fontSize = 13.sp)
     feedback?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = WeColors.TextPrimary) }
     Spacer(Modifier.height(24.dp))
 
     confirm?.let { kind ->
-        val name = if (kind == MediaKind.IMAGE) "聊天图片" else "头像"
+        val name = if (kind == MediaKind.IMAGE) "聊天媒体与表情" else "头像"
         AppDialog(
             onDismissRequest = { confirm = null },
             title = { Text("清理${name}缓存？", fontSize = 18.sp) },
@@ -125,20 +142,11 @@ internal fun StorageSettings(usage: StorageUsage?, onChanged: (StorageUsage) -> 
 
 @Composable
 private fun StorageRow(title: String, bytes: Long, color: Color, enabled: Boolean = true, clear: (() -> Unit)? = null) {
-    if (useMochi) {
-        MochiListRow(
-            title = title, subtitle = formatBytes(bytes), leading = { Spacer(Modifier.size(9.dp).background(color, CircleShape)) },
-            trailing = if (clear == null) null else ({
-                AppTextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }
-            })
-        )
-        return
-    }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(9.dp).background(color, CircleShape))
         Spacer(Modifier.width(11.dp))
-        Text(title, Modifier.weight(1f), fontSize = 15.sp)
+        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = WeColors.TextPrimary)
         Text(formatBytes(bytes), fontSize = 14.sp, color = WeColors.TextSecondary)
         if (clear != null) {
             AppTextButton(onClick = clear, enabled = enabled && bytes > 0) { Text("清理") }

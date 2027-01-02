@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-private fun savedItems(stickers: Boolean): List<SavedItem> {
+internal fun savedItems(stickers: Boolean): List<SavedItem> {
     val library = LocalRepo.current.library
     val revision by library.revision.collectAsState()
     val items by produceState(emptyList<SavedItem>(), revision, stickers) {
@@ -83,7 +83,7 @@ internal fun FavoritesPage(padding: PaddingValues = PaddingValues(0.dp), send: (
                     if (m.kind == "video") {
                         AppTextButton({ playing = item }) { Text("▶  ${m.filename ?: m.body}") }
                     } else if (m.kind != "image" || m.body != m.filename) {
-                        if (m.kind in setOf("text", "notice", "emote")) RichMessage(m.body, m.html)
+                        if (m.kind in setOf("text", "notice", "emote")) RichMessage(m.body, m.html, m.roomId)
                         else Text(m.body, Modifier.clickable { expanded = if (expanded == item.id) null else item.id },
                             maxLines = if (expanded == item.id) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
                     }
@@ -107,11 +107,10 @@ internal fun FavoritesPage(padding: PaddingValues = PaddingValues(0.dp), send: (
 }
 
 @Composable
-internal fun StickerPanel(send: (SavedItem) -> Unit) {
+internal fun StickerPanel(send: (SavedItem) -> Unit, items: List<SavedItem>, height: androidx.compose.ui.unit.Dp) {
     val library = LocalRepo.current.library
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val items = savedItems(true)
     var removing by remember { mutableStateOf<SavedItem?>(null) }
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -130,10 +129,10 @@ internal fun StickerPanel(send: (SavedItem) -> Unit) {
             } finally { importing = false }
         }
     }
-    LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxWidth().height(minOf(258.dp, LocalConfiguration.current.screenHeightDp.dp * .38f)),
+    LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxWidth().height(height),
         contentPadding = PaddingValues(8.dp)) {
         item {
-            Box(Modifier.aspectRatio(1f).clickable(enabled = !importing) { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(5.dp).aspectRatio(1f).background(WeColors.ActionSurface, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).clickable(enabled = !importing) { picker.launch("image/*") }, contentAlignment = Alignment.Center) {
                 Text(if (importing) "添加中…" else "＋ 添加", color = WeColors.Action)
             }
         }

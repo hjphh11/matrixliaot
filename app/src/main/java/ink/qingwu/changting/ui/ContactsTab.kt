@@ -2,7 +2,18 @@ package ink.qingwu.changting.ui
 
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import androidx.compose.runtime.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -34,7 +45,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
+fun ContactsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPadding: PaddingValues) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     fun toggleSearch() { query = ""; searching = !searching }
@@ -81,8 +92,43 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
     }
     var refreshing by remember { mutableStateOf(false) }
 
+    var adding by remember { mutableStateOf(false) }
+    var groups by remember { mutableStateOf(false) }
+    val rooms by repo.rooms.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val sections by produceState<Map<String, List<Contact>>>(emptyMap(), contacts) {
+        value = withContext(Dispatchers.Default) {
+            val translit = android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII; Upper")
+            contacts.map { translit.transliterate(it.displayName.trim()) to it }
+                .sortedBy { it.first }.groupBy({ it.first.firstOrNull()?.takeIf { c -> c in 'A'..'Z' }?.toString() ?: "#" },
+                    { it.second }).toSortedMap(compareBy { if (it == "#") "~" else it })
+        }
+    }
+    LaunchedEffect(query, groups) { list.scrollToItem(0) }
+    BackHandler(groups) { groups = false }
+    if (adding) {
+        var id by remember { mutableStateOf("") }
+        var issue by remember { mutableStateOf<String?>(null) }
+        AppDialog({ adding = false }, title = { Text("添加联系人") }, text = {
+            Column {
+                OutlinedTextField(id, { id = it }, singleLine = true, label = { Text("@用户名:服务器") })
+                Text(issue ?: "通过 Matrix ID 发起私聊", color = WeColors.TextSecondary)
+            }
+        }, dismissButton = { AppTextButton({ adding = false }) { Text("取消") } },
+            confirmButton = { AppTextButton({
+                busy = id.trim()
+                scope.launch {
+                    repo.openDirect(id.trim()).onSuccess { adding = false; onOpenRoom(it) }
+                        .onFailure { issue = it.message ?: "发起私聊失败" }
+                    busy = null
+                }
+            }, enabled = busy == null && Regex("@[^: ]+:[^ ]+").matches(id.trim())) { Text("发起私聊") } })
+    }
     Column(Modifier.fillMaxSize().background(WeColors.ListBg)) {
-        WeTopBar(title = "通讯录") { SearchToggle(searching, ::toggleSearch) }
+        WeTopBar(title = if (groups) "群聊" else "通讯录", onBack = if (groups) ({ groups = false }) else null) {
+            SearchToggle(searching, ::toggleSearch)
+            AppIconButton({ adding = true }) { Icon(Icons.Outlined.PersonAdd, "添加联系人") }
+        }
         if (searching) SearchField(query, "搜索姓名或 Matrix ID") { query = it }
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -97,14 +143,36 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
             },
             modifier = Modifier.fillMaxSize().weight(1f)
         ) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-            item { SectionHeader("联系人（${contacts.size}）") }
+        val offsets = remember(sections, searching) {
+            var offset = if (searching) 0 else 1
+            sections.mapValues { (_, entries) -> offset.also { offset += entries.size + 1 } }
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = contentPadding) {
+            if (groups) {
+                val joined = rooms.filter { !it.isDirect && !it.hidden && it.membership == "join" &&
+                    it.name.contains(query.trim(), true) }
+                items(joined, key = { it.roomId }) { room ->
+                    SettingsLink(Icons.Outlined.Group, room.name, "") { onOpenRoom(room.roomId) }
+                }
+                if (joined.isEmpty()) item { SectionHeader("暂无匹配的群聊") }
+                item { SettingsLink(Icons.Outlined.GroupAdd, "创建房间", "") { onAction("create") } }
+                return@LazyColumn
+            }
+            if (!searching) item {
+                Column(Modifier.padding(end = 26.dp)) {
+                    SettingsLink(Icons.Outlined.Group, "群聊", "") { groups = true }
+                    SettingsLink(Icons.Outlined.GroupAdd, "创建房间", "") { onAction("create") }
+                    SettingsLink(Icons.Outlined.Explore, "公开房间", "") { onAction("directory") }
+                }
+            }
             if (contacts.isEmpty()) {
                 item {
                     EmptyState(if (query.isBlank()) "暂无联系人" else "没有匹配的联系人", null, Modifier.fillParentMaxHeight(0.8f))
                 }
             }
-            items(contacts, key = { it.userId }) { c ->
+            sections.forEach { (letter, entries) ->
+            item { SectionHeader(letter) }
+            items(entries, key = { it.userId }) { c ->
                 ContactRow(
                     c = c,
                     verify = { selected = c },
@@ -123,6 +191,42 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
                 )
                 WeDivider(indent = 72.dp)
             }
+            }
+            item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("${contacts.size} 位联系人", color = WeColors.TextSecondary)
+            } }
+        }
+        if (!groups && offsets.isNotEmpty()) {
+            val alphabet = listOf("↑") + ('A'..'Z').map { it.toString() } + "#"
+            var active by remember { mutableStateOf<String?>(null) }
+            active?.let { Text(it, Modifier.align(Alignment.Center).background(WeColors.ActionSurface,
+                RoundedCornerShape(18.dp)).padding(22.dp), color = WeColors.Action, fontSize = 32.sp) }
+            Column(Modifier.align(Alignment.CenterEnd).padding(contentPadding).fillMaxHeight(.94f).width(28.dp)
+                .pointerInput(offsets) {
+                    awaitEachGesture {
+                        var point = awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            point.consume()
+                            val index = (point.position.y * alphabet.size / size.height).toInt().coerceIn(alphabet.indices)
+                            val letter = alphabet[index]
+                            if (active != letter) {
+                                active = letter
+                                val target = if (index == 0) 0 else alphabet.drop(index).firstNotNullOfOrNull { offsets[it] }
+                                    ?: offsets.values.last()
+                                scope.launch { list.scrollToItem(target) }
+                            }
+                            point = awaitPointerEvent().changes.first()
+                        } while (point.pressed)
+                        active = null
+                    }
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
+                alphabet.forEach { label ->
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(label, fontSize = 10.sp, lineHeight = 11.sp,
+                            color = if (label in offsets || label == "↑") WeColors.Action else WeColors.TextSecondary)
+                    }
+                }
+            }
         }
         }
     }
@@ -130,7 +234,7 @@ fun ContactsTab(onOpenRoom: (String) -> Unit, contentPadding: PaddingValues) {
 
 @Composable
 private fun ContactRow(c: Contact, verify: () -> Unit, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(end = 26.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
     if (useMochi) {
         MochiListRow(

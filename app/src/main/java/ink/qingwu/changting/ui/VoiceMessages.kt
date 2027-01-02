@@ -216,9 +216,8 @@ internal fun rememberVoicePlayer(onPlaying: (Boolean) -> Unit = {}): (String) ->
 internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -> Unit) {
     val entries = remember(message.bundle) { runCatching { JSONArray(message.bundle) }.getOrDefault(JSONArray()) }
     val play = rememberVoicePlayer()
-    AppDialog(onDismissRequest = close, title = { Text("聊天记录（${entries.length()}）") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+    ToolPage(close, "聊天记录（${entries.length()}）") {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 items(entries.length()) { index ->
                     val item = entries.optJSONObject(index) ?: return@items
                     val url = item.optString("url").takeIf { it.startsWith("mxc://") }
@@ -236,7 +235,7 @@ internal fun BundleDialog(message: Message, image: (String) -> Unit, close: () -
                     WeDivider()
                 }
             }
-        }, confirmButton = { AppTextButton(close) { Text("关闭") } })
+    }
 }
 
 @Composable

@@ -194,7 +194,7 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                             }
                         }
                     } else if (m.kind in setOf("text", "notice", "emote") || caption) {
-                        RichMessage(text, m.html)
+                        RichMessage(text, m.html, m.roomId)
                     } else Text(text, fontSize = 16.sp, lineHeight = 22.sp)
                 }
             }
@@ -336,11 +336,9 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.
             else close(sent > 0)
         }
     }
-    AppDialog(onDismissRequest = { dismiss() }, title = {
-        Text(if (recipient == null) "选择转发对象" else "发送给 ${recipient.name}", fontSize = 18.sp)
-    }, text = {
-        Column {
-            if (recipient == null) {
+    if (recipient == null) {
+        ToolPage(::dismiss, "选择转发对象") {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 if (useMochi) ui.feice.mochi.basic.MochiSegmentedControl(
                     selectedIndex = if (people) 0 else 1, onSelect = { people = it == 0 },
                     items = kotlinx.collections.immutable.persistentListOf("联系人", "聊天室"),
@@ -357,7 +355,7 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.
                     onCancel = { query = "" })
                 else OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索名称或 ID") })
                 if (choices.isEmpty()) Text("暂无匹配对象", Modifier.padding(16.dp))
-                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                LazyColumn(Modifier.weight(1f)) {
                     items(choices) { item ->
                         if (useMochi) MochiListRow(
                             title = item.name, subtitle = item.id, onClick = { target = item },
@@ -373,15 +371,21 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.
                         }
                     }
                 }
-            } else {
+            }
+        }
+        return
+    }
+    AppDialog(onDismissRequest = ::dismiss, title = {
+        Text("发送给 ${recipient.name}", fontSize = 18.sp)
+    }, text = {
+        Column {
                 Text(recipient.id, fontSize = 12.sp)
                 Text("${if (merged) "合并" else "逐条"}转发 ${messages.size} 条消息", Modifier.padding(vertical = 12.dp))
                 if (busy || sent > 0) Text("已发送 $sent / ${messages.size}")
                 error?.let { Text(it, color = WeColors.ErrorText) }
-            }
         }
     }, confirmButton = {
-        if (recipient != null) AppTextButton(enabled = !busy, onClick = {
+        AppTextButton(enabled = !busy, onClick = {
             busy = true
             error = null
             scope.launch {
@@ -405,7 +409,7 @@ internal fun ForwardDialog(messages: List<Message>, merged: Boolean, saved: ink.
             }
         }) { Text(if (error == null) "发送" else "重试") }
     }, dismissButton = {
-        AppTextButton(enabled = !busy, onClick = { dismiss() }) { Text(if (recipient != null && sent == 0) "返回" else "取消") }
+        AppTextButton(enabled = !busy, onClick = { dismiss() }) { Text(if (sent == 0) "返回" else "取消") }
     })
 }
 

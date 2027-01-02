@@ -193,7 +193,7 @@ internal fun EditDetail(title: String, initial: String, multiline: Boolean = fal
 }
 
 @Composable
-internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) {
+internal fun HistoryManager(close: () -> Unit, padding: PaddingValues, changed: (StorageUsage) -> Unit) {
     val repo = LocalRepo.current
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val counts by produceState<Map<String, Long>?>(null) { value = repo.historyCounts() }
@@ -203,13 +203,16 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    AppDialog(onDismissRequest = { if (!busy) close() }, title = { Text("清理本机聊天记录") }, text = {
-        Column {
+    val total = selected.sumOf { counts?.get(it) ?: 0L }
+    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("已选 ${selected.size} 个聊天 · $total 条消息", Modifier.weight(1f), color = WeColors.TextSecondary)
             if (counts == null) Text("正在统计…") else if (ids.isEmpty()) Text("没有可清理的记录")
             else AppTextButton({ selected = if (selected == ids) emptySet() else ids.toSet() }) {
                 Text(if (selected == ids) "取消全选" else "全选")
             }
-            LazyColumn(Modifier.heightIn(max = 340.dp)) {
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(WeColors.ListBg, RoundedCornerShape(18.dp))) {
                 items(ids.toList()) { id ->
                     val room = rooms.find { it.roomId == id }
                     val toggle = { selected = if (id in selected) selected - id else selected + id }
@@ -226,13 +229,16 @@ internal fun HistoryManager(close: () -> Unit, changed: (StorageUsage) -> Unit) 
                     }
                 }
             }
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            AppTextButton(close, enabled = !busy) { Text("取消") }
+            AppTextButton({ confirm = true }, enabled = !busy && selected.isNotEmpty()) {
+                Text("删除所选记录", color = if (selected.isEmpty()) WeColors.TextSecondary else WeColors.ErrorText)
+            }
         }
-    }, confirmButton = {
-        AppTextButton({ confirm = true }, enabled = selected.isNotEmpty()) { Text("删除（${selected.size}）") }
-    }, dismissButton = { AppTextButton(close) { Text("取消") } })
+    }
     if (confirm) AppDialog(onDismissRequest = { if (!busy) confirm = false },
         title = { Text("删除所选 ${selected.size} 个聊天的本机记录？") },
-        text = { Text(error ?: "聊天和服务器记录会保留。本机记录将被清除，可重新加载服务器仍保存的消息。") },
+        text = { Text(error ?: "将删除本机 $total 条消息。服务器记录、收藏和加密密钥均会保留。") },
         confirmButton = { AppTextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {

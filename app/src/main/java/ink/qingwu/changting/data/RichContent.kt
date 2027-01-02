@@ -30,7 +30,8 @@ internal fun JsonObjectBuilder.putMarkdown(text: String) {
 }
 
 internal fun JsonObject.richBody() = str("formatted_body")?.takeIf {
-    str("format") == "org.matrix.custom.html" && it.length <= 131072
+    it.length <= 131072 && (str("format") == "org.matrix.custom.html" ||
+        (str("format") == null && it.contains("<img", ignoreCase = true)))
 }
 
 internal fun JsonObject.mentions(user: String) =

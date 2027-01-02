@@ -133,7 +133,7 @@ fun HomeScreen(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit) {
             tabState.SaveableStateProvider(tab) {
                 when (tab) {
                     0 -> ChatsTab(onOpenRoom, onAction, padding)
-                    1 -> ContactsTab(onOpenRoom, padding)
+                    1 -> ContactsTab(onOpenRoom, onAction, padding)
                     else -> MeTab(padding)
                 }
             }

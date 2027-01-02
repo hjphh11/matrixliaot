@@ -202,12 +202,13 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     }
 
     @Synchronized
-    fun clearRoomHistory(roomId: String, keepPinned: Boolean = false) {
+    fun clearRoomHistory(roomId: String, keepPinned: Boolean = false, sentOnly: Boolean = false) {
+        val where = if (sentOnly) "room_id=? AND status='sent'" else "room_id=?"
         writableDatabase.apply {
-            execSQL("DELETE FROM meta WHERE key IN (SELECT 'duration:'||event_id FROM messages WHERE room_id=?)", arrayOf(roomId))
-            execSQL("DELETE FROM meta WHERE key IN (SELECT 'cipher:'||event_id FROM messages WHERE room_id=?)", arrayOf(roomId))
-            delete("messages", "room_id=?", arrayOf(roomId))
-            execSQL("DELETE FROM meta WHERE key LIKE 'secure:%' AND key NOT IN (SELECT media_url FROM messages WHERE media_url IS NOT NULL)")
+            execSQL("DELETE FROM meta WHERE key IN (SELECT 'duration:'||event_id FROM messages WHERE $where)", arrayOf(roomId))
+            execSQL("DELETE FROM meta WHERE key IN (SELECT 'cipher:'||event_id FROM messages WHERE $where)", arrayOf(roomId))
+            delete("messages", where, arrayOf(roomId))
+            if (!sentOnly) execSQL("DELETE FROM meta WHERE key LIKE 'secure:%' AND key NOT IN (SELECT media_url FROM messages WHERE media_url IS NOT NULL)")
             execSQL("UPDATE rooms SET last_ts=0,last_body='',last_sender=NULL,last_event_id=NULL,unread=0,highlight=0,mentioned=0 WHERE room_id=?", arrayOf(roomId))
             if (!keepPinned) removeMeta("pinned:$roomId")
             removeMeta("unread:$roomId")
@@ -572,7 +573,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
 
     @Synchronized
     fun historyCounts(): Map<String, Long> = readableDatabase.rawQuery(
-        "SELECT room_id, COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system') GROUP BY room_id", null
+        "SELECT room_id, COUNT(*) FROM messages WHERE status='sent' AND kind NOT IN ('reaction','system') GROUP BY room_id", null
     ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getLong(1)) } }
 
     // Match listMessages ordering even when several events have the same timestamp.
