@@ -77,6 +77,7 @@ fun MeTab(contentPadding: PaddingValues) {
     val context = LocalContext.current
     val session by repo.session.collectAsStateWithLifecycle()
     val sync by repo.syncState.collectAsStateWithLifecycle()
+    val previews by repo.notificationPreviews.collectAsStateWithLifecycle()
     val pushEnabled by repo.pushEnabled.collectAsStateWithLifecycle()
     val notifAllowed by repo.notificationsAllowed.collectAsStateWithLifecycle()
     val unifiedPush by repo.unifiedPush.collectAsStateWithLifecycle()
@@ -222,6 +223,8 @@ fun MeTab(contentPadding: PaddingValues) {
                                 AppSwitch(pushEnabled, setPush)
                             }
                             if (!useMochi) WeDivider(16.dp)
+                            InfoRow("通知显示消息内容", if (previews) "已开启" else "已隐藏",
+                                WeColors.TextSecondary, click = { repo.setNotificationPreviews(!previews) })
                             InfoRow("系统通知权限", if (notifAllowed) "已开启" else "未开启",
                                 if (notifAllowed) WeColors.TextSecondary else WeColors.ErrorText,
                                 click = if (notifAllowed) null else ({ openNotificationSettings(context) }))

@@ -412,6 +412,13 @@ class ChatRepository(context: Context) {
     // ------------------------------------------------------------------ 消息通知（本机直出 + UnifiedPush）
 
     /** 开关「新消息通知」：开启时优先 UnifiedPush 离线推送（无分发器则用内置后台连接）；关闭时全部停掉。 */
+    val notificationPreviews = MutableStateFlow(prefs.getBoolean("notification_previews", true))
+    fun setNotificationPreviews(show: Boolean) {
+        prefs.edit().putBoolean("notification_previews", show).apply()
+        notificationPreviews.value = show
+        notifier.cancelAll()
+    }
+
     fun setPushEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("push_enabled", enabled).apply()
         pushEnabled.value = enabled
@@ -578,7 +585,7 @@ class ChatRepository(context: Context) {
      */
     fun onUnifiedPushMessage(bytes: ByteArray) {
         val text = String(bytes, Charsets.UTF_8)
-        Log.i(TAG, "UnifiedPush message received (${bytes.size}B): ${text.take(400)}")
+        Log.i(TAG, "UnifiedPush message received (${bytes.size}B)")
         prefs.edit().putLong("up_last_push_at", System.currentTimeMillis()).apply()
         unifiedPush.update { it.copy(lastPushAt = System.currentTimeMillis()) }
         runCatching { notifyFromPushPayload(text) }
@@ -600,6 +607,7 @@ class ChatRepository(context: Context) {
         val sender = n.str("sender") ?: ""
         if (sender == s.userId) return pushSkip("own-message")
         if (activeRoomId == roomId) return pushSkip("room-is-active")
+        if (db.getMessage(eventId) != null) return pushSkip("already-synced")
         val room = db.getRoom(roomId) ?: return pushSkip("room-not-in-db")
         if (room.isSpace) return pushSkip("space")
         if (room.membership != "join" && room.membership != "invite") return pushSkip("membership-${room.membership}")
@@ -626,7 +634,7 @@ class ChatRepository(context: Context) {
         val isGroup = !room.isDirect && (room.memberCount > 2 || room.memberCount == 0)
         val line = (if (n.obj("content")?.mentions(s.userId) == true) "[有人@我] " else "") +
             if (isGroup) "$who：$preview" else preview
-        notifier.notifyMessages(roomId, room.name.ifBlank { "新聊天" }, listOf(line))
+        notifier.notifyMessages(roomId, room.name.ifBlank { "新聊天" }, listOf(eventId to line))
         Log.i(TAG, "notification posted from push: room=$roomId event=$eventId")
     }
 
@@ -937,14 +945,14 @@ class ChatRepository(context: Context) {
             val room = db.getRoom(roomId) ?: return@forEach
             if (room.isSpace) return@forEach
             if (room.membership != "join" && room.membership != "invite") return@forEach
-            val sorted = items.sortedWith(compareBy<IncomingNotice> { it.mentioned }.thenBy { it.ts })
+            val sorted = items.sortedBy { it.ts }
             if (room.membership == "invite") {
                 notifier.notifyInvite(roomId, room.name.ifBlank { "群聊邀请" }, sorted.last().preview)
                 return@forEach
             }
             val isGroup = !room.isDirect && (room.memberCount > 2 || room.memberCount == 0)
-            val lines = sorted.takeLast(6).map { n ->
-                if (isGroup) {
+            val lines = sorted.map { n ->
+                n.eventId to if (isGroup) {
                     val who = db.memberName(roomId, n.sender).ifBlank { mxidLocalpart(n.sender) }
                     "$who：${n.preview}"
                 } else {
@@ -982,12 +990,18 @@ class ChatRepository(context: Context) {
         }
         // A full resync can replay the timeline that was just cleared locally.
         val cleared = if (initial) db.getMeta("cleared:$roomId")?.toLongOrNull() else null
+        val arrivals = mutableSetOf<String>()
         timeline?.forEach { el ->
             try {
                 val event = el.jsonObject
                 if (cleared != null && (event.long("origin_server_ts") ?: Long.MAX_VALUE) <= cleared &&
                     event.str("type") in setOf("m.room.message", "m.room.encrypted", "m.sticker", "m.reaction")) return@forEach
+                val id = event.str("event_id")
+                val newIncoming = !initial && id != null && event.str("sender") != selfUserId &&
+                    event.str("type") in setOf("m.room.message", "m.room.encrypted", "m.sticker") && db.getMessage(id) == null
                 applyTimelineEvent(roomId, event, initial, selfUserId)
+                if (newIncoming && db.getMessage(id)?.let { !it.redacted && it.kind !in setOf("reaction", "system") } == true)
+                    arrivals.add(id)
             } catch (e: Exception) {
                 Log.w(TAG, "timeline event failed in $roomId: ${e.message}")
             }
@@ -1000,17 +1014,12 @@ class ChatRepository(context: Context) {
 
         // 未读
         val unreadObj = obj.obj("unread_notifications")
-        val notif = unreadObj?.int("notification_count") ?: 0
-        val highlight = unreadObj?.int("highlight_count") ?: 0
-        if (activeRoomId == roomId) {
-            db.markRead(roomId)
-            val lastTimelineId = timeline?.lastOrNull()?.jsonObject?.str("event_id")
-            if (lastTimelineId != null) {
-                val mApi = api
-                scope.launch { runCatching { mApi?.sendReadReceipt(roomId, lastTimelineId) } }
-            }
-        } else {
-            if (unreadObj != null) db.updateUnread(roomId, notif, highlight)
+        val notif = unreadObj?.int("notification_count") ?: before?.unread ?: 0
+        val highlight = unreadObj?.int("highlight_count") ?: before?.highlight ?: 0
+        if (unreadObj != null || arrivals.isNotEmpty()) {
+            val count = if (arrivals.isEmpty()) notif else maxOf(notif, (before?.unread ?: 0) + arrivals.size)
+            db.updateUnread(roomId, count, highlight)
+            if (count == 0 && (before?.unread ?: 0) > 0) notifier.clearRoom(roomId)
             if (initial && notif > 0 && timeline.orEmpty().takeLast(notif).any { entry ->
                 val id = entry.jsonObject.str("event_id") ?: return@any false
                 db.getMessage(id)?.let { it.sender != selfUserId && selfUserId in it.mentionIds } == true
@@ -1295,7 +1304,7 @@ class ChatRepository(context: Context) {
         // 增量同步里别人的新消息 → 攒起来，本轮同步结束后统一提醒
         if (!initial && sender != selfUserId) {
             val mentioned = selfUserId in message.mentionIds
-            if (mentioned && activeRoomId != roomId) db.markMentioned(roomId)
+            if (mentioned) db.markMentioned(roomId)
             pendingNotices.add(IncomingNotice(roomId, sender, if (mentioned) "[有人@我] $preview" else preview, ts, eventId, mentioned))
         }
     }
@@ -1380,7 +1389,15 @@ class ChatRepository(context: Context) {
     fun openRoom(roomId: String) {
         activeRoomId = roomId
         db.removeMeta("hidden:$roomId")
-        markRoomRead(roomId)
+        refreshFromDb()
+    }
+
+    fun readVisible(roomId: String, eventId: String?) {
+        if (activeRoomId != roomId) return
+        db.transaction {
+            if (activeRoomId == roomId && db.getRoom(roomId)?.lastEventId == eventId)
+                markRoomRead(roomId)
+        }
     }
 
     fun setPinned(roomId: String, pinned: Boolean) {
@@ -2174,6 +2191,34 @@ class ChatRepository(context: Context) {
     }
 
     suspend fun access(room: String) = (api ?: error("请重新登录")).access(room)
+
+    suspend fun inviteMembers(room: String, ids: List<String>): Map<String, String> {
+        val client = api ?: error("请重新登录")
+        val me = session.value?.userId ?: error("请重新登录")
+        val current = client.access(room)
+        check(current.canInvite(me)) { "没有邀请权限，请联系管理员" }
+        return ids.distinct().associateWith { id ->
+            check(client === api) { "登录已变化" }
+            when {
+                id == me -> "不能邀请自己"
+                !id.startsWith("@") || id.indexOf(':') < 2 || id.endsWith(':') -> "用户 ID 格式错误"
+                current.memberships[id] == "join" -> "已在群内"
+                current.memberships[id] == "invite" -> "已邀请"
+                current.memberships[id] == "ban" -> "已被封禁"
+                else -> try {
+                    client.invite(room, id)
+                    "已邀请"
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: MatrixException) {
+                    when (e.httpStatus) {
+                        403 -> "失败 · 服务器拒绝邀请，请检查权限或对方的邀请设置"
+                        429 -> "失败 · 请求频繁，请稍后重试"
+                        else -> "失败 · ${e.message ?: "请重试"}"
+                    }
+                } catch (e: Exception) { "失败 · 网络连接异常，请重试" }
+            }
+        }
+    }
 
     suspend fun setAdmin(room: String, user: String, enable: Boolean) {
         val client = api ?: error("请重新登录")

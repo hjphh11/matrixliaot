@@ -37,13 +37,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     /** 通知点击带来的目标房间；进入后置空。 */
-    private val pendingRoom = MutableStateFlow<String?>(null)
+    private val pendingRoom = MutableStateFlow<Pair<String, String?>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val repo = (application as ChangtingApp).repo
-        pendingRoom.value = intent?.getStringExtra(EXTRA_ROOM_ID)
+        pendingRoom.value = intent?.getStringExtra(EXTRA_ROOM_ID)?.let { it to intent.getStringExtra("reminder_event") }
         setContent {
             CompositionLocalProvider(LocalRepo provides repo) {
                 ChangtingTheme {
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_ROOM_ID)?.let { pendingRoom.value = it }
+        intent.getStringExtra(EXTRA_ROOM_ID)?.let { pendingRoom.value = it to intent.getStringExtra("reminder_event") }
     }
 
     override fun onStart() {
@@ -85,9 +85,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
+private fun ChangtingRoot(pendingRoom: MutableStateFlow<Pair<String, String?>?>) {
     val repo = LocalRepo.current
     val session by repo.session.collectAsStateWithLifecycle()
+    var locateEvent by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pending by pendingRoom.collectAsStateWithLifecycle()
     var route by rememberSaveable { mutableStateOf("home") }
 
@@ -97,8 +98,9 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
 
     // 点击通知进入对应房间：冷启动、后台唤起、停留在别的页面都走这里
     LaunchedEffect(pending, session?.userId) {
-        val rid = pending ?: return@LaunchedEffect
+        val (rid, event) = pending ?: return@LaunchedEffect
         if (session != null) {
+            locateEvent = event?.let { rid to it }
             route = "chat:$rid"
             pendingRoom.value = null
         }
@@ -110,7 +112,6 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<String?>) {
     }
 
     ink.qingwu.changting.ui.VerificationPrompt(repo)
-    var locateEvent by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pages = rememberSaveableStateHolder()
     PageTransition(route, { path ->
         when {

@@ -9,16 +9,10 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import ink.qingwu.changting.data.SavedItem
 import androidx.core.content.FileProvider
 import java.io.File
-import ui.feice.mochi.basic.MochiComposerBar
 import ui.feice.mochi.basic.MochiTabRow
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
 import kotlinx.collections.immutable.persistentListOf
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.ui.focus.focusProperties
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.foundation.border
@@ -40,6 +34,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
+import androidx.lifecycle.compose.currentStateAsState
 import ink.qingwu.changting.data.canForward
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
@@ -51,23 +50,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import ink.qingwu.changting.data.Quote
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -237,14 +219,45 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             repo.closeRoom(roomId)
         }
     }
-    var lastSeen by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
+    val lifecycle by lifecycleOwner.lifecycle.currentStateAsState()
+    var positioned by rememberSaveable(roomId) { mutableStateOf(false) }
     val latest = msgs.lastOrNull { it.kind != "reaction" }
-    LaunchedEffect(latest?.eventId) {
-        if (latest != null && latest.eventId != lastSeen) {
-            if (lastSeen == null || latest.sender == selfId || listState.firstVisibleItemIndex <= 1) {
-                listState.scrollToItem(0)
+    val unread = room?.unread ?: 0
+    // Capture the old layout before LazyColumn preserves its former first key on insertion.
+    val follow = remember(latest?.eventId) {
+        positioned && lifecycle == Lifecycle.State.RESUMED && !listState.canScrollBackward &&
+            !listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.isNotEmpty()
+    }
+    var handledHead by remember(roomId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(roomId in messagesMap, latest?.eventId, unread, lifecycle, locateEvent, room?.lastEventId) {
+        if (roomId !in messagesMap || room == null || lifecycle != Lifecycle.State.RESUMED || locateEvent != null)
+            return@LaunchedEffect
+        if (!positioned) {
+            if (unread > 0 && items.isNotEmpty() && !listState.isScrollInProgress) {
+                var remaining = unread
+                val index = items.indexOfFirst {
+                    it is ChatItem.Msg && it.m.sender != selfId && --remaining == 0
+                }
+                listState.scrollToItem(if (index < 0) items.lastIndex else minOf(items.lastIndex, index + 1))
             }
-            lastSeen = latest.eventId
+            positioned = true
+        }
+        if (handledHead != latest?.eventId && latest != null) {
+            handledHead = latest.eventId
+            if (!listState.isScrollInProgress && (follow || latest.sender == selfId && latest.status == "sending"))
+                listState.scrollToItem(0)
+        }
+        if (unread > 0 || room.highlight > 0 || room.mentioned) {
+            snapshotFlow {
+                !listState.isScrollInProgress && !listState.canScrollBackward &&
+                    (items.isEmpty() || listState.layoutInfo.visibleItemsInfo.any { it.index == 0 })
+            }.collect { bottom ->
+                if (bottom) {
+                    kotlinx.coroutines.delay(350)
+                    if (!listState.canScrollBackward && !listState.isScrollInProgress)
+                        repo.readVisible(roomId, room.lastEventId)
+                }
+            }
         }
     }
     val context = LocalContext.current
@@ -264,6 +277,15 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     var search by remember { mutableStateOf(false) }
     var voice by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(ime, density) {
+        var hadKeyboard = false
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { visible ->
+            if (hadKeyboard && !visible && panel == 0) focus.clearFocus()
+            hadKeyboard = visible
+        }
+    }
     var mentions by rememberSaveable(roomId) { mutableStateOf(arrayListOf<String>()) }
     var savedPicker by rememberSaveable(roomId) { mutableStateOf(false) }
     var cameraPath by rememberSaveable(roomId) { mutableStateOf<String?>(null) }
@@ -321,7 +343,12 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     var forward by remember(roomId) { mutableStateOf<List<Message>?>(null) }
     var jump by remember(roomId) { mutableStateOf<Pair<String?, String>?>(null) }
     var highlight by remember(roomId) { mutableStateOf<String?>(null) }
-    if (search) HistorySearch(roomId, { search = false }) {
+    var searchText by remember { mutableStateOf("") }
+    var reminder by remember { mutableStateOf<Message?>(null) }
+    var reading by remember { mutableStateOf<List<String>?>(null) }
+    reminder?.let { ReminderDialog(it, { reminder = null }, ::notifyUser) }
+    LaunchedEffect(lifecycle) { if (lifecycle != Lifecycle.State.RESUMED) reading = null }
+    if (search) HistorySearch(roomId, { search = false }, searchText) {
         search = false
         jump = it.eventId to it.eventId
     }
@@ -330,7 +357,13 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     }
     val pins by repo.pinnedEvents.collectAsStateWithLifecycle()
     val pinned = pins[roomId].orEmpty()
-    LaunchedEffect(roomId, isGroup) { if (isGroup) runCatching { repo.refreshPins(roomId) } }
+    var mayPin by remember(roomId) { mutableStateOf(false) }
+    LaunchedEffect(roomId, isGroup, selfId) {
+        if (isGroup) {
+            runCatching { repo.refreshPins(roomId) }
+            mayPin = runCatching { repo.access(roomId).allowed(selfId, "m.room.pinned_events") }.getOrDefault(false)
+        }
+    }
     val currentItems by rememberUpdatedState(items)
     LaunchedEffect(jump) {
         highlight = null
@@ -363,7 +396,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
     val gesture = backGesture(!selecting && panel == 0, ::navigateBack)
     BackHandler(selecting || panel != 0, ::navigateBack)
 
-    Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg).imePadding()) {
+    Column(Modifier.fillMaxSize().then(gesture).background(WeColors.ChatBg)) {
         WeTopBar(
             wideActions = !selecting,
             title = if (selecting) "已选择 ${selection.size} 条" else if (room?.encrypted == true) "🔒 $title" else title,
@@ -372,7 +405,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
             right = {
                 if (selecting) AppTextButton(onClick = { selection = emptySet() }) { Text("取消") }
                 else {
-                    SearchToggle(false) { focus.clearFocus(); panel = 0; search = true }
+                    SearchToggle(false) { focus.clearFocus(); panel = 0; searchText = ""; search = true }
                     AppIconButton({ panel = 0; focus.clearFocus(); keyboard?.hide(); onOpenInfo(roomId) }) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
@@ -388,142 +421,161 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         if (room == null) {
             EmptyState("聊天不存在", "可能已被退出或删除", Modifier.weight(1f))
         } else {
+            reading?.let { ContinuousReader(it, { reading = null }, ::notifyUser) }
             if (isGroup && pinned.isNotEmpty()) PinStrip(roomId, pinned, byId, revision) { jump = it to it }
             if (jump != null && highlight == null) {
                 AppTextButton(onClick = { jump = null }, modifier = Modifier.fillMaxWidth()) { Text("正在查找原消息 · 取消") }
             }
-            LazyColumn(
-                // Anchor the newest row above the composer as the keyboard or panels resize it.
-                reverseLayout = true,
-                verticalArrangement = Arrangement.Top,
-                state = listState,
-                modifier = Modifier.fillMaxWidth().weight(1f).then(chatBackground(roomId)).pointerInput(roomId) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        focus.clearFocus()
-                        panel = 0
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    // Anchor the newest row above the composer as the keyboard or panels resize it.
+                    reverseLayout = true,
+                    verticalArrangement = Arrangement.Top,
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().then(chatBackground(roomId)).pointerInput(roomId) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            focus.clearFocus()
+                            panel = 0
+                        }
+                    },
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    if (items.isEmpty() && roomId in messagesMap && !room.encrypted) {
+                        item {
+                            EmptyState("暂时没有消息", null, Modifier.fillParentMaxHeight())
+                        }
                     }
-                },
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                if (items.isEmpty() && roomId in messagesMap && !room.encrypted) {
-                    item {
-                        EmptyState("暂时没有消息", null, Modifier.fillParentMaxHeight())
-                    }
-                }
-                items(
-                    items = items,
-                    key = { item ->
+                    items(
+                        items = items,
+                        key = { item ->
+                            when (item) {
+                                is ChatItem.TimeMark -> "t:${item.ts}"
+                                is ChatItem.System -> item.key
+                                is ChatItem.Msg -> item.m.eventId
+                            }
+                        }
+                    ) { item ->
                         when (item) {
-                            is ChatItem.TimeMark -> "t:${item.ts}"
-                            is ChatItem.System -> item.key
-                            is ChatItem.Msg -> item.m.eventId
+                            is ChatItem.TimeMark -> TimeSeparator(item.ts)
+                            is ChatItem.System -> SystemLine(item.text)
+                            is ChatItem.Msg -> {
+                                val m = item.m
+                                val mine = m.sender == selfId
+                                MessageRow(
+                                    m = m,
+                                    mine = mine,
+                                    showName = !mine && isGroup,
+                                    avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
+                                    reactions = reactions[m.eventId],
+                                    quote = quoteFor(roomId, m.relatesTo, byId[m.relatesTo], m.fallback, revision, m.eventId),
+                                    pinLabel = if (!mayPin) null else if (m.eventId in pinned) "取消置顶" else "置顶",
+                                    selecting = selecting,
+                                    selected = m.eventId in selection,
+                                    highlighted = highlight == m.eventId,
+                                    jump = { jump = m.relatesTo to m.eventId },
+                                    onAction = { action ->
+                                        if (action == "提醒") reminder = m
+                                        else if (action == "连续朗读") reading = msgs.dropWhile { it.eventId != m.eventId }
+                                            .filter { !it.redacted && it.kind in setOf("text", "notice", "emote") && it.body.isNotBlank() }
+                                            .map { it.body }
+                                        else if (action == "搜一搜") {
+                                            searchText = m.body.take(80)
+                                            search = true
+                                        } else if (action == "提及") {
+                                            val label = "@" + m.senderName.ifBlank { m.sender.substringAfter('@').substringBefore(':') }
+                                            draft += (if (draft.isNotEmpty() && !draft.last().isWhitespace()) " " else "") + label + " "
+                                            mentions = ArrayList(mentions + listOf(label, m.sender))
+                                            panel = 0
+                                            voice = false
+                                            historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
+                                        } else if (action == "收藏" || action == "添加表情") {
+                                            historyScope.launch {
+                                                try {
+                                                    repo.collectMessage(m, action == "添加表情")
+                                                    notifyUser(if (action == "收藏") "已加入收藏" else "已添加到表情包")
+                                                } catch (e: CancellationException) { throw e }
+                                                catch (e: Exception) { notifyUser(e.message ?: "收藏失败") }
+                                            }
+                                        } else if (action == "保存文件") {
+                                            documentUrl = m.mediaUrl
+                                            if (m.mediaUrl != null) saveFile.launch((m.filename ?: m.body).substringAfterLast('/').ifBlank { "附件" })
+                                        } else if (action == "置顶" || action == "取消置顶") {
+                                            historyScope.launch {
+                                                try { repo.pinEvent(roomId, m.eventId, action == "置顶") }
+                                                catch (e: Exception) {
+                                                    Toast.makeText(context, "操作失败，请检查群权限及网络", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        } else if (action == "多选" && m.canForward()) {
+                                            focus.clearFocus()
+                                            panel = 0
+                                            selection = if (m.eventId in selection) selection - m.eventId else selection + m.eventId
+                                        } else if (action == "转发") { merged = false; forward = listOf(m) }
+                                        else if (action == "引用") {
+                                            reply = m.eventId
+                                            panel = 0
+                                            voice = false
+                                            historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
+                                        } else if (action != "多选") pending = m to action
+                                    },
+                                    onRetry = { repo.retryMessage(roomId, m.eventId) },
+                                    onImageClick = { previewUrl = it }
+                                )
+                            }
                         }
                     }
-                ) { item ->
-                    when (item) {
-                        is ChatItem.TimeMark -> TimeSeparator(item.ts)
-                        is ChatItem.System -> SystemLine(item.text)
-                        is ChatItem.Msg -> {
-                            val m = item.m
-                            val mine = m.sender == selfId
-                            MessageRow(
-                                m = m,
-                                mine = mine,
-                                showName = !mine && isGroup,
-                                avatarUrl = if (mine) session?.avatarUrl else repo.memberAvatar(roomId, m.sender),
-                                reactions = reactions[m.eventId],
-                                quote = quoteFor(roomId, m.relatesTo, byId[m.relatesTo], m.fallback, revision, m.eventId),
-                                pinLabel = if (!isGroup) null else if (m.eventId in pinned) "取消置顶" else "置顶",
-                                selecting = selecting,
-                                selected = m.eventId in selection,
-                                highlighted = highlight == m.eventId,
-                                jump = { jump = m.relatesTo to m.eventId },
-                                onAction = { action ->
-                                    if (action == "提及") {
-                                        val label = "@" + m.senderName.ifBlank { m.sender.substringAfter('@').substringBefore(':') }
-                                        draft += (if (draft.isNotEmpty() && !draft.last().isWhitespace()) " " else "") + label + " "
-                                        mentions = ArrayList(mentions + listOf(label, m.sender))
-                                        panel = 0
-                                        voice = false
-                                        historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
-                                    } else if (action == "收藏" || action == "添加表情") {
-                                        historyScope.launch {
-                                            try {
-                                                repo.collectMessage(m, action == "添加表情")
-                                                notifyUser(if (action == "收藏") "已加入收藏" else "已添加到表情包")
-                                            } catch (e: CancellationException) { throw e }
-                                            catch (e: Exception) { notifyUser(e.message ?: "收藏失败") }
-                                        }
-                                    } else if (action == "保存文件") {
-                                        documentUrl = m.mediaUrl
-                                        if (m.mediaUrl != null) saveFile.launch((m.filename ?: m.body).substringAfterLast('/').ifBlank { "附件" })
-                                    } else if (action == "置顶" || action == "取消置顶") {
-                                        historyScope.launch {
-                                            try { repo.pinEvent(roomId, m.eventId, action == "置顶") }
-                                            catch (e: Exception) {
-                                                Toast.makeText(context, "操作失败，请检查群权限及网络", Toast.LENGTH_SHORT).show()
+                    if (roomId in messagesMap) item(key = "history-control") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val local = history.size > historyLimit
+                            when {
+                                loadingHistory || fetching -> AppSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = WeColors.TextHint)
+                                else -> {
+                                    historyError?.let { Text(it, fontSize = 12.sp, color = WeColors.ErrorText) }
+                                    AppTextButton(onClick = {
+                                        if (fetching) return@AppTextButton
+                                        historyError = null
+                                        if (local) {
+                                            historyLimit += 300
+                                        } else {
+                                            fetching = true
+                                            historyScope.launch {
+                                                try {
+                                                    more = repo.loadOlderMessages(roomId)
+                                                    historyLimit += 100
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    historyError = e.message ?: "无法读取历史消息"
+                                                } finally {
+                                                    fetching = false
+                                                }
                                             }
                                         }
-                                    } else if (action == "多选" && m.canForward()) {
-                                        focus.clearFocus()
-                                        panel = 0
-                                        selection = if (m.eventId in selection) selection - m.eventId else selection + m.eventId
-                                    } else if (action == "转发") { merged = false; forward = listOf(m) }
-                                    else if (action == "引用") {
-                                        reply = m.eventId
-                                        panel = 0
-                                        voice = false
-                                        historyScope.launch { withFrameNanos { }; inputFocus.requestFocus(); keyboard?.show() }
-                                    } else if (action != "多选") pending = m to action
-                                },
-                                onRetry = { repo.retryMessage(roomId, m.eventId) },
-                                onImageClick = { previewUrl = it }
-                            )
-                        }
-                    }
-                }
-                if (roomId in messagesMap) item(key = "history-control") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        val local = history.size > historyLimit
-                        when {
-                            loadingHistory || fetching -> AppSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            !local && !more -> Text("已到最早的消息", fontSize = 12.sp, color = WeColors.TextHint)
-                            else -> {
-                                historyError?.let { Text(it, fontSize = 12.sp, color = WeColors.ErrorText) }
-                                AppTextButton(onClick = {
-                                    if (fetching) return@AppTextButton
-                                    historyError = null
-                                    if (local) {
-                                        historyLimit += 300
-                                    } else {
-                                        fetching = true
-                                        historyScope.launch {
-                                            try {
-                                                more = repo.loadOlderMessages(roomId)
-                                                historyLimit += 100
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                historyError = e.message ?: "无法读取历史消息"
-                                            } finally {
-                                                fetching = false
-                                            }
-                                        }
+                                    }) {
+                                        Text(when {
+                                            local -> "查看更早的本机消息"
+                                            historyError != null -> "重试"
+                                            else -> "加载更早的消息"
+                                        })
                                     }
-                                }) {
-                                    Text(when {
-                                        local -> "查看更早的本机消息"
-                                        historyError != null -> "重试"
-                                        else -> "加载更早的消息"
-                                    })
                                 }
                             }
                         }
                     }
                 }
-            }
 
+                if (unread > 0 && positioned) {
+                    Row(Modifier.align(Alignment.TopEnd).padding(top = 12.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+                        .background(WeColors.ListBg).clickable { historyScope.launch { listState.animateScrollToItem(0) } }
+                        .padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.KeyboardDoubleArrowDown, null, Modifier.size(20.dp), tint = WeColors.Action)
+                        Text("$unread 条新消息", color = WeColors.Action, fontSize = 15.sp)
+                    }
+                }
+            }
             if (selecting) {
                 Row(Modifier.fillMaxWidth().background(WeColors.BottomBar).navigationBarsPadding()) {
                     listOf("逐条转发", "合并转发").forEachIndexed { index, label ->
@@ -606,26 +658,36 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                         }
                     }
                 )
-                when (panel) {
-                    1 -> EmojiPanel(::sendItem, { draft += it }, {
-                        if (draft.isNotEmpty()) {
-                            val iterator = android.icu.text.BreakIterator.getCharacterInstance()
-                            iterator.setText(draft)
-                            draft = draft.take(iterator.preceding(draft.length).coerceAtLeast(0))
+                Box(Modifier.fillMaxWidth().background(WeColors.BottomBar)) {
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime.union(WindowInsets.navigationBars)))
+                    AnimatedContent(panel, transitionSpec = {
+                        (slideInVertically(tween(220)) { it } + fadeIn(tween(150))) togetherWith
+                            (slideOutVertically(tween(180)) { it } + fadeOut(tween(150))) using
+                            SizeTransform(clip = true) { _, _ -> tween(220) }
+                    }, label = "聊天面板") { tray ->
+                        when (tray) {
+                            1 -> EmojiPanel(::sendItem, { draft += it }, {
+                                if (draft.isNotEmpty()) {
+                                    val iterator = android.icu.text.BreakIterator.getCharacterInstance()
+                                    iterator.setText(draft)
+                                    draft = draft.take(iterator.preceding(draft.length).coerceAtLeast(0))
+                                }
+                            })
+                            2 -> PlusPanel(
+                                image = { panel = 0; picker.launch("image/*") },
+                                video = { panel = 0; files.launch(arrayOf("video/*")) },
+                                file = { panel = 0; files.launch(arrayOf("*/*")) },
+                                favorite = { panel = 0; savedPicker = true },
+                                camera = {
+                                    panel = 0
+                                    if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                        takePhoto()
+                                    } else cameraPermission.launch(Manifest.permission.CAMERA)
+                                }
+                            )
+                            else -> Spacer(Modifier.fillMaxWidth().height(0.dp))
                         }
-                    })
-                    2 -> PlusPanel(
-                        image = { panel = 0; picker.launch("image/*") },
-                        video = { panel = 0; files.launch(arrayOf("video/*")) },
-                        file = { panel = 0; files.launch(arrayOf("*/*")) },
-                        favorite = { panel = 0; savedPicker = true },
-                        camera = {
-                            panel = 0
-                            if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                                takePhoto()
-                            } else cameraPermission.launch(Manifest.permission.CAMERA)
-                        }
-                    )
+                    }
                 }
             }
         }
@@ -808,33 +870,8 @@ private fun InputBar(
     onFocus: () -> Unit,
     onSend: () -> Unit
 ) {
-    if (useMochi && !voice) {
-        MochiComposerBar(
-            value = draft, onValueChange = onDraft, onSend = onSend,
-            modifier = Modifier.background(WeColors.BottomBar).focusRequester(inputFocus)
-                .then(if (panel == 0) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars)),
-            placeholder = "发消息", maxLines = 5,
-            colors = ui.feice.mochi.basic.MochiComposerBarDefaults.colors(
-                platterContainer = if (LocalDark.current) WeColors.ActionSurface else WeColors.ChatBg,
-                placeholder = WeColors.TextSecondary),
-            trayExpanded = panel != 0,
-            onTrayExpandedChange = { if (!it) onFocus() },
-            leadingButton = {
-                Row(Modifier.focusProperties { canFocus = false }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ComposerButton({ onTogglePanel(2) }) {
-                        Icon(Icons.Outlined.AddCircleOutline, "更多", tint = if (panel == 2) WeColors.Action else WeColors.TextPrimary)
-                    }
-                    ComposerButton({ onTogglePanel(1) }) {
-                        Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
-                            if (panel == 1) "切换键盘" else "表情")
-                    }
-                }
-            },
-            secondaryAction = { ComposerButton(toggleVoice) { Icon(Icons.Outlined.VolumeUp, "语音输入") } }
-        )
-        return
-    }
-    Column(Modifier.fillMaxWidth().background(WeColors.BottomBar).then(if (panel == 0) Modifier.navigationBarsPadding() else Modifier)) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(WeColors.BottomBar)) {
         WeDivider()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
@@ -845,29 +882,34 @@ private fun InputBar(
                     if (voice) "切换键盘" else "语音输入", Modifier.size(27.dp).border(1.7.dp, WeColors.TextPrimary, CircleShape).padding(4.dp))
             }
             if (voice) VoiceButton(Modifier.weight(1f), transcript, onVoice)
-            else BasicTextField(
-                value = draft,
-                onValueChange = onDraft,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(inputFocus)
-                    .onFocusChanged { if (it.isFocused) onFocus() }
-                    .heightIn(min = 48.dp, max = 110.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(WeColors.ListBg)
-                    .padding(horizontal = 10.dp, vertical = 12.dp),
-                textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary, lineHeight = 21.sp),
-                cursorBrush = SolidColor(WeColors.Green),
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
-                decorationBox = { inner ->
-                    Box {
-                        if (draft.isEmpty() && panel == 0) Text("发消息", color = WeColors.TextHint, fontSize = 16.sp)
-                        inner()
+            else Box(Modifier.weight(1f)) {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onDraft,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocus)
+                        .onFocusChanged { focused = it.isFocused; if (focused) onFocus() }
+                        .heightIn(min = 44.dp, max = 110.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(WeColors.ListBg)
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    textStyle = TextStyle(fontSize = 16.sp, color = WeColors.TextPrimary, lineHeight = 21.sp),
+                    cursorBrush = SolidColor(WeColors.Green),
+                    maxLines = 5,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty() && focused) Text("发消息", color = WeColors.TextHint, fontSize = 16.sp)
+                            inner()
+                        }
                     }
+                )
+                if (!focused && draft.isEmpty()) VoiceButton(Modifier.fillMaxWidth(), transcript, onVoice) {
+                    inputFocus.requestFocus()
                 }
-            )
+            }
             ComposerButton({ onTogglePanel(1) }) {
                 Icon(if (panel == 1) Icons.Outlined.Keyboard else Icons.Outlined.Mood,
                     if (panel == 1) "切换键盘" else "表情",

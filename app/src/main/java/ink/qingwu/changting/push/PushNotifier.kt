@@ -18,7 +18,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import ink.qingwu.changting.MainActivity
 import ink.qingwu.changting.R
-import kotlin.math.abs
 
 /**
  * 本机通知层：新消息通知（按会话一条、微信式聚合）与群邀请通知。
@@ -35,8 +34,12 @@ class PushNotifier(private val context: Context) {
 
     private val nm = context.getSystemService(NotificationManager::class.java)
 
-    /** roomId -> 最近几条消息（用于 InboxStyle 多行展示），同时用来判断是否要显示分组汇总。 */
-    private val history = LinkedHashMap<String, ArrayDeque<String>>()
+    private val prefs = context.getSharedPreferences("changting", Context.MODE_PRIVATE)
+    private val previews get() = prefs.getBoolean("notification_previews", true)
+
+    private fun publicVersion() = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        .setSmallIcon(R.drawable.ic_stat_changting).setContentTitle("长亭")
+        .setContentText("你有新消息").build()
 
     fun ensureChannels() {
         if (Build.VERSION.SDK_INT < 26) return
@@ -64,38 +67,55 @@ class PushNotifier(private val context: Context) {
         return nm.areNotificationsEnabled()
     }
 
-    /** 新消息：lines 为已经格式化好的行（群聊带「昵称：」前缀，单聊为纯内容）。 */
-    fun notifyMessages(roomId: String, roomName: String, lines: List<String>) {
-        if (lines.isEmpty()) return
-        if (!areNotificationsEnabled()) return
+    // Recover only still-visible messages after process death. Dismissed conversations start fresh.
+    @Synchronized
+    fun notifyMessages(roomId: String, roomName: String, lines: List<Pair<String, String>>) {
+        if (lines.isEmpty() || !areNotificationsEnabled() || !prefs.getBoolean("push_enabled", true)) return
         ensureChannels()
-        val recent: List<String>
-        synchronized(this) {
-            val h = history.getOrPut(roomId) { ArrayDeque() }
-            lines.forEach { h.addLast(it.take(160)) }
-            while (h.size > MAX_LINES) h.removeFirst()
-            recent = h.toList()
+        val show = previews
+        val previous = nm.activeNotifications.firstOrNull { it.id == ROOM_NOTIF_ID && it.tag == roomId }
+            ?.notification?.extras
+        val recent = linkedMapOf<String, String>()
+        if (show && previous != null) {
+            val ids = previous.getStringArray("ct.events").orEmpty()
+            ids.zip(previous.getStringArray("ct.lines").orEmpty()).forEach { (id, text) -> recent[id] = text }
         }
-        val latest = recent.last()
+        val fresh = lines.filter { it.first !in recent }
+        if (fresh.isEmpty()) return
+        fresh.forEach { (id, line) -> recent[id] = if (show) line.take(160) else "你有新消息" }
+        val entries = recent.entries.toList().takeLast(MAX_LINES)
+        val title = if (show) roomName else "长亭"
+        val latest = entries.last().value
         val openRoom = PendingIntent.getActivity(
             context, roomId.hashCode(),
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                action = "ink.qingwu.changting.OPEN.$roomId"
                 putExtra(MainActivity.EXTRA_ROOM_ID, roomId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val style = NotificationCompat.InboxStyle()
-        recent.takeLast(6).forEach { style.addLine(it) }
+        if (show) entries.forEach { style.addLine(it.value) } else style.addLine(latest)
+        style.setBigContentTitle(title)
+        if (show && entries.size > 1) style.setSummaryText("最近 ${entries.size} 条消息")
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_changting)
             .setColor(COLOR_BRAND)
-            .setContentTitle(roomName)
+            .setContentTitle(title)
+            .setGroup("changting.room.$roomId")
+            .setPublicVersion(publicVersion())
+            .addExtras(android.os.Bundle().apply {
+                if (show) {
+                    putStringArray("ct.events", entries.map { it.key }.toTypedArray())
+                    putStringArray("ct.lines", entries.map { it.value }.toTypedArray())
+                }
+            })
             .setContentText(latest)
             .setStyle(style)
-            .setLargeIcon(letterIcon(roomName))
+            .setLargeIcon(letterIcon(title))
             .setContentIntent(openRoom)
-            .setAutoCancel(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
@@ -106,14 +126,11 @@ class PushNotifier(private val context: Context) {
     }
 
     /** 群邀请：点通知回到消息列表（在那里接受 / 拒绝）。 */
+    @Synchronized
     fun notifyInvite(roomId: String, roomName: String, text: String) {
-        if (!areNotificationsEnabled()) return
+        if (!areNotificationsEnabled() || !prefs.getBoolean("push_enabled", true)) return
         ensureChannels()
-        synchronized(this) {
-            val h = ArrayDeque<String>()
-            h.addLast(text)
-            history[roomId] = h
-        }
+        val show = previews
         val openHome = PendingIntent.getActivity(
             context, HOME_REQ,
             Intent(context, MainActivity::class.java).apply {
@@ -124,9 +141,10 @@ class PushNotifier(private val context: Context) {
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_changting)
             .setColor(COLOR_BRAND)
-            .setContentTitle(roomName)
-            .setContentText(text)
-            .setLargeIcon(letterIcon(roomName))
+            .setContentTitle(if (show) roomName else "长亭")
+            .setPublicVersion(publicVersion())
+            .setContentText(if (show) text else "收到群聊邀请")
+            .setLargeIcon(letterIcon(if (show) roomName else "长亭"))
             .setContentIntent(openHome)
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
@@ -137,20 +155,16 @@ class PushNotifier(private val context: Context) {
         nm.notify(roomId, ROOM_NOTIF_ID, builder.build())
     }
 
-    /** 进入房间 / 接受或拒绝邀请 / 退出群聊后，撤掉该会话的通知。 */
+    /** 读到最新消息 / 接受或拒绝邀请 / 退出群聊后，撤掉该会话的通知。 */
+    @Synchronized
     fun clearRoom(roomId: String) {
-        synchronized(this) { history.remove(roomId) }
         nm.cancel(roomId, ROOM_NOTIF_ID)
     }
 
     /** 退出登录 / 关闭通知时清空全部消息通知。 */
+    @Synchronized
     fun cancelAll() {
-        val rooms = synchronized(this) {
-            val keys = history.keys.toList()
-            history.clear()
-            keys
-        }
-        rooms.forEach { nm.cancel(it, ROOM_NOTIF_ID) }
+        nm.activeNotifications.filter { it.id == ROOM_NOTIF_ID || it.id == 2002 }.forEach { nm.cancel(it.tag, it.id) }
     }
 
     /** 用会话名首字画一个圆角方形头像，作为通知大图标（不依赖网络）。 */
@@ -159,7 +173,7 @@ class PushNotifier(private val context: Context) {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = PALETTE[abs(name.hashCode()) % PALETTE.size]
+        paint.color = PALETTE[Math.floorMod(name.hashCode(), PALETTE.size)]
         canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), 26f, 26f, paint)
         paint.color = Color.WHITE
         paint.textSize = 66f

@@ -225,7 +225,15 @@ class MatrixApi(
             if (permanent) (info["additional_creators"] as? JsonArray)?.forEach { it.strOrNull()?.let { id -> add(id) } }
         }
         RoomAccess(owners, state("m.room.power_levels")?.obj("content"),
-            permanent)
+            permanent, events.filter { it.str("type") == "m.room.member" }.associate {
+                it.str("state_key").orEmpty() to it.obj("content")?.str("membership").orEmpty()
+            })
+    }
+
+    suspend fun invite(room: String, user: String) = withContext(Dispatchers.IO) {
+        val raw = send("POST", cs("/rooms/${enc(room)}/invite"),
+            jsonBody = buildJsonObject { put("user_id", user) }.toString())
+        if (raw.code !in 200..299) throw errorFrom(raw)
     }
 
     suspend fun putState(room: String, type: String, content: JsonObject) = withContext(Dispatchers.IO) {
@@ -602,7 +610,9 @@ class MatrixApi(
     }
 }
 
-data class RoomAccess(val owners: Set<String>, val power: JsonObject?, val permanent: Boolean) {
+data class RoomAccess(val owners: Set<String>, val power: JsonObject?, val permanent: Boolean,
+    val memberships: Map<String, String> = emptyMap()) {
+    fun canInvite(me: String) = memberships[me] == "join" && level(me) >= (power?.int("invite") ?: 0)
     fun level(id: String): Int = when {
         id in owners && permanent -> Int.MAX_VALUE
         id in owners && power == null -> 100

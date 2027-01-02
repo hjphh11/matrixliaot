@@ -121,6 +121,8 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             running = false
         }
     }
+    var inviting by remember(roomId) { mutableStateOf(false) }
+    if (inviting) InviteMembers(roomId, rights) { inviting = false; attempt++ }
     var searchMembers by remember { mutableStateOf(false) }
     var allMembers by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -176,6 +178,12 @@ fun RoomInfoScreen(roomId: String, onBack: () -> Unit, onLeft: () -> Unit, locat
             state = androidx.compose.runtime.key(allMembers) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
             if (accessError != null) item {
                 AppTextButton({ attempt++ }) { Text("${accessError} · 重试", color = WeColors.ErrorText) }
+            }
+            if (isGroup && room?.membership == "join" && rights != null) item {
+                val allowed = rights?.canInvite(self) == true
+                AppTextButton({ inviting = true }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (allowed) "＋  邀请成员" else "仅有邀请权限的成员可邀请")
+                }
             }
             if (loading && members.isEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { AppSpinner() }

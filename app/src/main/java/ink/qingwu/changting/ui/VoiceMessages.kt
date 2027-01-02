@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -43,6 +44,7 @@ import org.json.JSONArray
 
 private class RecordingState(val localSpeech: Boolean) {
     val mode = mutableIntStateOf(0)
+    val textOnly = mutableStateOf(false)
     val active = mutableStateOf<MediaRecorder?>(null)
 }
 
@@ -57,14 +59,14 @@ internal fun WithRecordingOverlay(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalRecording provides state) {
         Box(Modifier.fillMaxSize()) {
             content()
-            state.active.value?.let { RecordingOverlay(it, state.mode.intValue, state.localSpeech) }
+            state.active.value?.let { RecordingOverlay(it, state.mode.intValue, state.localSpeech && !state.textOnly.value) }
         }
     }
 }
 
 @Suppress("DEPRECATION")
 @Composable
-internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send: (ByteArray, Long) -> Unit) {
+internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send: (ByteArray, Long) -> Unit, tapToType: (() -> Unit)? = null) {
     val context = LocalContext.current
     val latest by rememberUpdatedState(send)
     val scope = rememberCoroutineScope()
@@ -84,12 +86,23 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         tip(if (it) "请再次按住说话" else "请允许使用麦克风")
     }
-    Box(modifier.height(48.dp).background(if (recording) WeColors.Action else WeColors.ListBg,
-        RoundedCornerShape(if (useMochi) 24.dp else 7.dp)).pointerInput(resumed, transcribing) {
+    val typing by rememberUpdatedState(tapToType)
+    Box(modifier.height(44.dp).background(if (recording) WeColors.Action else WeColors.ListBg,
+        RoundedCornerShape(if (typing != null) 14.dp else if (useMochi) 24.dp else 7.dp)).pointerInput(resumed, transcribing) {
         if (!resumed || transcribing) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
+            if (typing != null) {
+                if (awaitLongPressOrCancellation(down.id) == null) {
+                    if (currentEvent.changes.any { it.id == down.id && !it.pressed && !it.isConsumed }) typing?.invoke()
+                    return@awaitEachGesture
+                }
+                if (!localSpeech) {
+                    tip("设备不支持离线转文字，请使用键盘语音输入")
+                    return@awaitEachGesture
+                }
+            }
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 permission.launch(Manifest.permission.RECORD_AUDIO)
                 return@awaitEachGesture
@@ -111,15 +124,17 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
                 mic.start()
                 val start = SystemClock.elapsedRealtime()
                 recording = true
+                overlay.textOnly.value = typing != null
                 active = mic
-                mode = 0
+                mode = if (typing != null) 2 else 0
                 val released = withTimeoutOrNull(60000L) {
                     var up = false
                     do {
                         val pointer = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (pointer.isConsumed) break
                         mode = when {
-                            pointer.position.y > -18.dp.toPx() -> 0
+                            pointer.position.y > -18.dp.toPx() -> if (typing == null) 0 else 2
+                            typing != null -> 1
                             localSpeech && pointer.position.x > size.width / 2f -> 2
                             else -> 1
                         }
@@ -159,8 +174,10 @@ internal fun VoiceButton(modifier: Modifier, transcript: (String) -> Unit, send:
             }
         }
     }, contentAlignment = Alignment.Center) {
-        Text(if (transcribing) "正在转文字…" else if (!recording) "按住 说话" else "松开发送",
-            color = if (recording) androidx.compose.ui.graphics.Color.White else WeColors.TextPrimary)
+        Text(if (transcribing) "正在转文字…" else if (typing != null) {
+            if (recording) "松开转文字" else "可按住 转文字"
+        } else if (!recording) "按住 说话" else "松开发送",
+            color = if (recording) androidx.compose.ui.graphics.Color.White else if (typing != null) WeColors.TextHint else WeColors.TextPrimary)
     }
 }
 

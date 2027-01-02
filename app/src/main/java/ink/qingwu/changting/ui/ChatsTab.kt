@@ -27,6 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +95,14 @@ fun ChatsTab(onOpenRoom: (String) -> Unit, onAction: (String) -> Unit, contentPa
             if (rooms.isEmpty()) item {
                 EmptyState(if (query.isBlank()) "还没有聊天" else "未找到会话", null, Modifier.fillParentMaxHeight())
             }
+            val pins = rooms.count { it.pinned }
+            if (pins > 0) item("pin-header") {
+                Row(Modifier.fillMaxWidth().background(WeColors.Action.copy(.09f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.PushPin, null, Modifier.size(15.dp), tint = WeColors.Action)
+                    Text("  置顶聊天 · $pins", fontSize = 13.sp, color = WeColors.Action)
+                }
+            }
             items(rooms, key = { it.roomId }) { room ->
                 if (room.membership == "invite") {
                     InviteRow(
@@ -133,17 +145,18 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
                         Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint, maxLines = 1)
                         Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterEnd) {
                             if (room.unread > 0) UnreadBadge(room.unread) else if (room.highlight > 0) RedDot()
+                            else if (room.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(15.dp), tint = WeColors.Action)
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
-                    .background(if (room.pinned || expanded) WeColors.InputBg else WeColors.ListBg)
+                    .background(if (expanded) WeColors.InputBg else if (room.pinned) WeColors.Action.copy(.065f) else WeColors.ListBg)
                     .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
             )
         } else Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (room.pinned || expanded) WeColors.InputBg else WeColors.ListBg)
+                .background(if (expanded) WeColors.InputBg else if (room.pinned) WeColors.Action.copy(.065f) else WeColors.ListBg)
                 .combinedClickable(onClick = onClick, onLongClickLabel = "聊天操作", onLongClick = { expanded = true })
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -161,6 +174,7 @@ private fun RoomRow(room: RoomSummary, onClick: () -> Unit, onDelete: () -> Unit
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
+                    if (room.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(15.dp), tint = WeColors.Action)
                     Text(TimeFormat.listTime(room.lastTs), fontSize = 12.sp, color = WeColors.TextHint)
                 }
                 Spacer(Modifier.height(5.dp))

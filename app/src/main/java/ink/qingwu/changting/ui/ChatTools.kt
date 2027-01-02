@@ -52,9 +52,9 @@ internal fun SearchField(value: String, hint: String, change: (String) -> Unit) 
 }
 
 @Composable
-internal fun HistorySearch(room: String, dismiss: () -> Unit, choose: (Message) -> Unit) {
+internal fun HistorySearch(room: String, dismiss: () -> Unit, initial: String = "", choose: (Message) -> Unit) {
     val repo = LocalRepo.current
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initial) }
     var category by remember { mutableStateOf("") }
     var date by remember { mutableStateOf<LocalDate?>(null) }
     var matches by remember { mutableStateOf<List<Message>?>(null) }

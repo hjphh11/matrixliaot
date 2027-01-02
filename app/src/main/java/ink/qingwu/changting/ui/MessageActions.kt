@@ -2,16 +2,21 @@ package ink.qingwu.changting.ui
 
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.StarOutline
-import kotlinx.collections.immutable.toImmutableList
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Rect
-import ui.feice.mochi.basic.MochiEditMenuItem
+import androidx.compose.ui.window.*
+import androidx.compose.ui.unit.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.roundToInt
 import ui.feice.mochi.basic.MochiComposerReplyBanner
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ink.qingwu.changting.util.TimeFormat
-import ui.feice.mochi.basic.MochiEditMenu
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiMessageBubble
 import ui.feice.mochi.basic.MochiMessageBubbleDefaults
@@ -219,35 +224,83 @@ internal fun MessageBubble(m: Message, mine: Boolean, quote: Quote?, pinLabel: S
                 if (sent || m.status == "failed") add("删除" to Icons.Outlined.Delete)
                 if (m.canForward()) add("多选" to Icons.Outlined.Checklist)
                 if (sent && m.kind != "encrypted") add("引用" to Icons.Outlined.FormatQuote)
+                if (sent && !m.redacted && m.kind != "encrypted") {
+                    add("提醒" to Icons.Outlined.Notifications)
+                    if (m.kind in setOf("text", "notice", "emote") && m.body.isNotBlank()) {
+                        add("连续朗读" to Icons.Outlined.VolumeUp)
+                        add("搜一搜" to Icons.Outlined.Search)
+                    }
+                }
                 if (sent && pinLabel != null) add(pinLabel to Icons.Outlined.PushPin)
                 if (m.shield != null) add("加密详情" to Icons.Outlined.Lock)
                 if (mine && sent) add("撤回" to Icons.AutoMirrored.Outlined.Undo)
             }
-            val columns = if (options.size == 5 && options.last().first == "引用") 4 else minOf(5, options.size)
-            if (useMochi) {
-                MochiEditMenu(true, { menu = false }, anchor.value, options.map { (label, icon) ->
-                    MochiEditMenuItem(label, icon = { tint -> Icon(icon, null, tint = tint) },
-                        destructive = label == "删除" || label == "撤回") {
-                        menu = false
-                        selectAction(label)
-                    }
-                }.toImmutableList())
-            } else DropdownMenu(true, { menu = false }, modifier = Modifier.width((columns * 58).dp),
-                shape = RoundedCornerShape(8.dp), containerColor = Color(0xFF404040)) {
-                options.chunked(columns).forEachIndexed { index, row ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = Color.White.copy(.13f))
-                    Row(Modifier.fillMaxWidth()) {
-                        row.forEach { (label, icon) ->
-                            Column(Modifier.weight(1f).clickable {
-                                menu = false
-                                selectAction(label)
-                            }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                Spacer(Modifier.height(4.dp))
-                                Text(label, color = Color.White, fontSize = if (label.length > 2) 11.sp else 13.sp)
+            val order = listOf("复制", "转发", "收藏", "删除", "多选", "引用", "提醒", "连续朗读", "搜一搜")
+            if (options.isNotEmpty()) BubbleMenu(anchor.value, options.sortedBy {
+                order.indexOf(it.first).takeIf { i -> i >= 0 } ?: order.size
+            }, { menu = false }) { menu = false; selectAction(it) }
+        }
+    }
+}
+
+@Composable
+private fun BubbleMenu(anchor: Rect, options: List<Pair<String, ImageVector>>, dismiss: () -> Unit, choose: (String) -> Unit) {
+    var extra by remember { mutableStateOf(false) }
+    val visible = when {
+        options.size <= 10 -> options
+        extra -> options.drop(9) + ("返回" to Icons.AutoMirrored.Outlined.Undo)
+        else -> options.take(9) + ("更多" to Icons.Outlined.MoreHoriz)
+    }
+    val gap = with(LocalDensity.current) { 10.dp.roundToPx() }
+    val screen = LocalConfiguration.current
+    var above by remember { mutableStateOf(true) }
+    var tip by remember { mutableFloatStateOf(0f) }
+    val position = remember(anchor, gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+                popupContentSize: IntSize): IntOffset {
+                val (w, h) = popupContentSize
+                val x = (anchor.center.x - w / 2).roundToInt().coerceIn(gap, maxOf(gap, windowSize.width - w - gap))
+                tip = (anchor.center.x - x).coerceIn(2f * gap, maxOf(2f * gap, w - 2f * gap))
+                above = anchor.top >= h + 3 * gap || anchor.top > windowSize.height - anchor.bottom
+                val y = if (above) anchor.top.roundToInt() - h else anchor.bottom.roundToInt()
+                return IntOffset(x, y.coerceIn(3 * gap, maxOf(3 * gap, windowSize.height - h - 3 * gap)))
+            }
+        }
+    }
+    Popup(position, dismiss, PopupProperties(focusable = true)) {
+        val bg = if (LocalDark.current) Color(0xFF393B3E) else WeColors.ListBg
+        val fg = WeColors.TextPrimary
+        val columns = minOf(5, visible.size)
+        Box(Modifier.width(minOf((columns * 66).dp, screen.screenWidthDp.dp - 24.dp))) {
+            Canvas(Modifier.matchParentSize()) {
+                val y = if (above) size.height else 0f
+                val base = y + (if (above) -1 else 1) * 10.dp.toPx()
+                drawPath(Path().apply {
+                    moveTo(tip, y); lineTo(tip - 9.dp.toPx(), base); lineTo(tip + 9.dp.toPx(), base); close()
+                }, bg)
+            }
+            Surface(Modifier.padding(vertical = 8.dp), shape = RoundedCornerShape(14.dp), color = bg, shadowElevation = 5.dp) {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    visible.chunked(columns).forEachIndexed { index, row ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = fg.copy(.12f))
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { (label, icon) ->
+                                Column(Modifier.weight(1f).clickable {
+                                    when (label) {
+                                        "更多" -> extra = true
+                                        "返回" -> extra = false
+                                        else -> choose(label)
+                                    }
+                                }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(icon, null, tint = fg, modifier = Modifier.size(23.dp))
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(label, color = fg, fontSize = if (label.length > 3) 11.sp else 13.sp,
+                                        lineHeight = 17.sp, maxLines = 1)
+                                }
                             }
+                            if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
                         }
-                        if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
                     }
                 }
             }

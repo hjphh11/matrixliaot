@@ -395,7 +395,12 @@ class Handler(BaseHTTPRequestHandler):
                         return SYNC_REPLIES[since]
                     if not PENDING:
                         return None, None
-                    rooms_ = {rid: payload for rid, payload in PENDING}
+                    rooms_ = {}
+                    for rid, payload in PENDING:
+                        if rid in rooms_ and "timeline" in payload and "timeline" in rooms_[rid]:
+                            rooms_[rid]["timeline"]["events"].extend(payload["timeline"]["events"])
+                        else:
+                            rooms_[rid] = payload
                     PENDING.clear()
                     EVENT_COUNTER[0] += 1
                     reply = (rooms_, f"sx{EVENT_COUNTER[0]}")
@@ -616,6 +621,22 @@ class Handler(BaseHTTPRequestHandler):
             if offset + len(chunk) < len(events):
                 page["end"] = f"p{offset + len(chunk)}"
             return self._json(200, page)
+
+        if method == "POST" and path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/invite"):
+            if not self._authed():
+                return
+            rid = path.split("/rooms/")[1].rsplit("/", 1)[0]
+            user = self._json_body().get("user_id", "")
+            with LOCK:
+                room = INITIAL["rooms"]["join"].get(rid)
+                if not room or user.startswith("@blocked:"):
+                    return self._err(403, "M_FORBIDDEN", "Invitation denied")
+                events = room["state"]["events"]
+                if any(e.get("state_key") == user and e["type"] == "m.room.member"
+                       and e["content"]["membership"] in ("join", "invite") for e in events):
+                    return self._err(400, "M_BAD_STATE", "Already joined or invited")
+                events.append(member(user, user, "invite", int(time.time() * 1000)))
+            return self._json(200, {})
 
         if path.startswith("/_matrix/client/v3/rooms/") and "/state" in path:
             if not self._authed():

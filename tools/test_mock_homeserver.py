@@ -76,6 +76,16 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(1, room["summary"]["m.joined_member_count"])
         self.assertFalse(any(rid in ids for ids in self.api("sync")["account_data"]["events"][0]["content"].values()))
 
+    def test_existing_group_invites(self):
+        base = f"rooms/!lobby:{mock.SERVER}/"
+        invite = {"user_id": "@visitor:example.org"}
+        self.api(base + "invite", invite)
+        self.api(base + "invite", invite, expected=400)
+        self.api(base + "invite", {"user_id": mock.SELF}, expected=400)
+        self.api(base + "invite", {"user_id": "@blocked:example.org"}, expected=403)
+        self.assertEqual(1, sum(e.get("state_key") == invite["user_id"] and
+                                e["content"].get("membership") == "invite" for e in self.api(base + "state")))
+
     def test_group_without_invites(self):
         body = {"name": "草稿", "invite": []}
         self.assertNotEqual(self.api("createRoom", body), self.api("createRoom", body))
