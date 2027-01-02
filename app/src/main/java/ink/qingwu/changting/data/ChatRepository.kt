@@ -1018,6 +1018,12 @@ class ChatRepository(context: Context) {
         val highlight = unreadObj?.int("highlight_count") ?: before?.highlight ?: 0
         if (unreadObj != null || arrivals.isNotEmpty()) {
             val count = if (arrivals.isEmpty()) notif else maxOf(notif, (before?.unread ?: 0) + arrivals.size)
+            if (count > 0 && before?.unread == 0 && !before.isDirect) {
+                // Never count pre-gap cache rows as part of a limited incremental sync.
+                val previous = before.lastEventId.takeUnless { initial }
+                if (previous == null) db.removeMeta("readBoundary:$roomId")
+                else db.putMeta("readBoundary:$roomId", previous)
+            }
             db.updateUnread(roomId, count, highlight)
             if (count == 0 && (before?.unread ?: 0) > 0) notifier.clearRoom(roomId)
             if (initial && notif > 0 && timeline.orEmpty().takeLast(notif).any { entry ->
@@ -1385,6 +1391,23 @@ class ChatRepository(context: Context) {
     }
 
     // ------------------------------------------------------------------ 房间打开 / 已读 / 输入中
+
+    fun groupEntry(roomId: String): GroupEntry? {
+        val room = rooms.value.firstOrNull { it.roomId == roomId && !it.isDirect } ?: return null
+        return GroupEntry(roomId, room.unread, room.lastEventId.orEmpty(), db.getMeta("readBoundary:$roomId"))
+    }
+
+    suspend fun firstUnread(entry: GroupEntry): String = withContext(Dispatchers.IO) {
+        val self = session.value?.userId ?: error("请重新登录")
+        val seen = hashSetOf<String>()
+        var more = true
+        while (true) {
+            db.unreadStart(entry, self)?.let { return@withContext it }
+            if (!more) break
+            more = loadOlderMessages(entry.roomId, seen)
+        }
+        error("未找到未读起点")
+    }
 
     fun openRoom(roomId: String) {
         activeRoomId = roomId

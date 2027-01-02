@@ -1,25 +1,25 @@
 {
-  "versionCode": 22,
-  "versionName": "1.18.1",
-  "notes": "群邀请移到成员头像末尾的虚线加号。置顶会话的图钉与未读角标分开显示，优化深浅配色。未读浮窗改为向下箭头，点击平滑回到最新消息，到底后隐藏。请直接覆盖安装，保留原设备和恢复密钥。",
+  "versionCode": 23,
+  "versionName": "1.18.2",
+  "notes": "进群先显示最新消息。点击向上的未读浮窗可跳到首条未读，缺少历史时自动补载，失败后可重试。上翻时新消息不会打断阅读，点击右下角箭头即可回到最新。",
   "variants": {
-    "x86": {
-      "size": 10130677,
-      "sha256": "06f20b97fa5f3cff17e49255b4508607d7d2510ce3eb741e61010fdb25f4b5df"
-    },
     "armeabi-v7a": {
-      "size": 9425793,
-      "sha256": "45cb4280cbbd1234fefbb90f663214d3c6ef17566b9d14cd68cdda967da590ed"
+      "size": 9429925,
+      "sha256": "17edf112aa07dd05d8042d968a0d8015bd3530b1a4299b86dba3c963234f117c"
     },
-    "arm64-v8a": {
-      "size": 9597007,
-      "sha256": "b433fe02856ca957e1b586469d915e9590a32508dbeb4c6db1a0231acbe67215"
+    "x86": {
+      "size": 10134809,
+      "sha256": "2d29c935cd47c596b070a83e33e4f97b3177b9b277f8cc8ff4fdf319bcf5357e"
     },
     "x86_64": {
-      "size": 9896378,
-      "sha256": "651f5cbf1e9800f7fda6fc6890180288a1660f94831af14b477f5a55a662795f"
+      "size": 9900510,
+      "sha256": "f8d99e37d7a3ef3a08af51599e24d56ebe77d533cb5f6b779d72a8eae5768e7c"
+    },
+    "arm64-v8a": {
+      "size": 9601139,
+      "sha256": "fb95c28f28ce2fadf4d518b5ff5aab6f7a2de0742e447285b8c6a9fc8e0ecec8"
     }
   },
-  "size": 28593779,
-  "sha256": "d6fb2d8d3579c4cdf247badfdfbbdecbc25f69dc391e24c7509c9c124b3b1990"
+  "size": 28597911,
+  "sha256": "938aad3233c0b502f33d76af08dc1a18b302e417fc2cd8970d28d5b02c36618a"
 }

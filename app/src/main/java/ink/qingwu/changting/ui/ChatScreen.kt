@@ -38,6 +38,10 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.gestures.animateScrollBy
+import ink.qingwu.changting.data.GroupEntry
 import androidx.lifecycle.compose.currentStateAsState
 import ink.qingwu.changting.data.canForward
 import kotlinx.coroutines.flow.first
@@ -125,12 +129,12 @@ private fun buildChatItems(msgs: List<Message>, selfId: String): List<ChatItem> 
 }
 
 @Composable
-fun ChatScreen(roomId: String, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
-    WithRecordingOverlay { ChatContent(roomId, locateEvent, located, onBack, onOpenInfo) }
+fun ChatScreen(roomId: String, entry: GroupEntry?, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
+    WithRecordingOverlay { ChatContent(roomId, entry, locateEvent, located, onBack, onOpenInfo) }
 }
 
 @Composable
-private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
+private fun ChatContent(roomId: String, entry: GroupEntry?, locateEvent: String?, located: () -> Unit, onBack: () -> Unit, onOpenInfo: (String) -> Unit) {
     val repo = LocalRepo.current
     val rooms by repo.rooms.collectAsStateWithLifecycle()
     val messagesMap by repo.messages.collectAsStateWithLifecycle()
@@ -187,7 +191,14 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     .eachCount().toList().sortedByDescending { it.second }.take(4)
             }
     }
-    val listState = rememberLazyListState()
+    // Only reset navigation state on a fresh list selection. Keep drafts and info-page returns.
+    val listState = key(entry?.visit) { rememberLazyListState() }
+    var positioned by key(entry?.visit) { rememberSaveable(roomId) { mutableStateOf(false) } }
+    var unreadMarker by key(entry?.visit) { rememberSaveable(roomId) { mutableStateOf<String?>(null) } }
+    var consumed by key(entry?.visit) { rememberSaveable(roomId) { mutableStateOf(false) } }
+    var locating by remember(entry) { mutableStateOf(false) }
+    var retry by remember(entry) { mutableStateOf(false) }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
     var draft by rememberSaveable(roomId) { mutableStateOf("") }
     var panel by rememberSaveable(roomId) { mutableIntStateOf(0) } // 0 无 / 1 表情 / 2 更多
     var previewUrl by remember { mutableStateOf<String?>(null) }
@@ -220,12 +231,11 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         }
     }
     val lifecycle by lifecycleOwner.lifecycle.currentStateAsState()
-    var positioned by rememberSaveable(roomId) { mutableStateOf(false) }
     val latest = msgs.lastOrNull { it.kind != "reaction" }
     val unread = room?.unread ?: 0
     // Capture the old layout before LazyColumn preserves its former first key on insertion.
     val follow = remember(latest?.eventId) {
-        positioned && lifecycle == Lifecycle.State.RESUMED && !listState.canScrollBackward &&
+        positioned && !locating && lifecycle == Lifecycle.State.RESUMED && !listState.canScrollBackward &&
             !listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.isNotEmpty()
     }
     var handledHead by remember(roomId) { mutableStateOf<String?>(null) }
@@ -233,7 +243,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         if (roomId !in messagesMap || room == null || lifecycle != Lifecycle.State.RESUMED || locateEvent != null)
             return@LaunchedEffect
         if (!positioned) {
-            if (unread > 0 && items.isNotEmpty() && !listState.isScrollInProgress) {
+            if (entry == null && unread > 0 && items.isNotEmpty() && !listState.isScrollInProgress) {
                 var remaining = unread
                 val index = items.indexOfFirst {
                     it is ChatItem.Msg && it.m.sender != selfId && --remaining == 0
@@ -244,7 +254,7 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         }
         if (handledHead != latest?.eventId && latest != null) {
             handledHead = latest.eventId
-            if (!listState.isScrollInProgress && (follow || latest.sender == selfId && latest.status == "sending"))
+            if (!locating && !listState.isScrollInProgress && (follow || latest.sender == selfId && latest.status == "sending"))
                 listState.scrollToItem(0)
         }
         if (unread > 0 || room.highlight > 0 || room.mentioned) {
@@ -365,6 +375,46 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
         }
     }
     val currentItems by rememberUpdatedState(items)
+    LaunchedEffect(locating, dragged, jump) {
+        if (!locating || entry == null) return@LaunchedEffect
+        if (dragged || jump != null) {
+            locating = false
+            return@LaunchedEffect
+        }
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(30000) {
+                val id = unreadMarker ?: repo.firstUnread(entry)
+                unreadMarker = id
+                val depth = repo.locateMessage(roomId, id)
+                if (depth + 30 > historyLimit) historyLimit = depth + 300
+                // Reverse layout measures offsets from the bottom. Wait for the marked row
+                // to be measured, then align its top just inside the viewport.
+                val index = snapshotFlow {
+                    currentItems.indexOfFirst { it is ChatItem.Msg && it.m.eventId == id }
+                }.first { it >= 0 }
+                val viewport = listState.layoutInfo.viewportEndOffset
+                // Approach from below, without scrolling a full screen past the marker.
+                listState.animateScrollToItem(index, -viewport * 9 / 10)
+                if (listState.layoutInfo.visibleItemsInfo.none { it.key == id }) {
+                    // A live insertion can shift the index during the animation.
+                    val updated = currentItems.indexOfFirst { it is ChatItem.Msg && it.m.eventId == id }
+                    check(updated >= 0)
+                    listState.animateScrollToItem(updated, -viewport * 9 / 10)
+                }
+                val layout = listState.layoutInfo
+                val row = layout.visibleItemsInfo.first { it.key == id }
+                listState.animateScrollBy((row.offset + row.size - layout.viewportEndOffset + layout.beforeContentPadding).toFloat())
+                check(listState.layoutInfo.visibleItemsInfo.any { it.key == id })
+                consumed = true
+            } ?: error("查找超时")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            retry = true
+        } finally {
+            locating = false
+        }
+    }
     LaunchedEffect(jump) {
         highlight = null
         val source = jump ?: return@LaunchedEffect
@@ -522,6 +572,12 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                                     onRetry = { repo.retryMessage(roomId, m.eventId) },
                                     onImageClick = { previewUrl = it }
                                 )
+                                // reverseLayout places the last child above the message.
+                                if (m.eventId == unreadMarker) {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                        Text("——  以下是新消息  ——", color = WeColors.Action, fontSize = 14.sp)
+                                    }
+                                }
                             }
                         }
                     }
@@ -566,14 +622,30 @@ private fun ChatContent(roomId: String, locateEvent: String?, located: () -> Uni
                     }
                 }
 
-                if (unread > 0 && positioned && listState.canScrollBackward) {
+                if (entry != null && entry.count > 0 && positioned && !consumed && jump == null) {
                     Row(Modifier.align(Alignment.TopEnd).padding(top = 12.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+                        .background(WeColors.ListBg).clickable(enabled = !locating && !dragged && !fetching) {
+                            retry = false
+                            locating = true
+                        }.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.ArrowUpward, "定位第一条未读消息", Modifier.size(20.dp), tint = WeColors.Action)
+                        Spacer(Modifier.width(5.dp))
+                        Text(when {
+                            locating -> "正在定位…"
+                            retry -> "加载失败，点击重试"
+                            else -> "${entry.count} 条新消息"
+                        }, color = WeColors.Action, fontSize = 15.sp)
+                    }
+                }
+                if ((unread > 0 || isGroup) && positioned && listState.canScrollBackward && !locating && jump == null) {
+                    Row(Modifier.align(if (isGroup) Alignment.BottomEnd else Alignment.TopEnd).padding(vertical = 12.dp)
                         .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
                         .background(WeColors.ListBg).clickable { historyScope.launch { listState.animateScrollToItem(0) } }
                         .padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.ArrowDownward, "跳到最新消息", Modifier.size(20.dp), tint = WeColors.Action)
                         Spacer(Modifier.width(5.dp))
-                        Text("$unread 条新消息", color = WeColors.Action, fontSize = 15.sp)
+                        Text(if (unread > 0) "$unread 条新消息" else "回到最新", color = WeColors.Action, fontSize = 15.sp)
                     }
                 }
             }

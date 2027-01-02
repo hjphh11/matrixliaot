@@ -188,3 +188,12 @@ fun mxidLocalpart(userId: String): String {
     val idx = rest.indexOf(':')
     return if (idx > 0) rest.substring(0, idx) else rest
 }
+
+/** One list selection. A saved chat may outlive several visits to the same room. */
+data class GroupEntry(
+    val roomId: String,
+    val count: Int,
+    val head: String,
+    val readThrough: String?,
+    val visit: Long = android.os.SystemClock.elapsedRealtimeNanos()
+) : java.io.Serializable

@@ -1,5 +1,6 @@
 package ink.qingwu.changting
 
+import ink.qingwu.changting.data.GroupEntry
 import ink.qingwu.changting.ui.WeColors
 import androidx.compose.foundation.background
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
@@ -90,6 +91,7 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<Pair<String, String?>?>)
     val session by repo.session.collectAsStateWithLifecycle()
     var locateEvent by remember { mutableStateOf<Pair<String, String>?>(null) }
     val pending by pendingRoom.collectAsStateWithLifecycle()
+    var entry by rememberSaveable { mutableStateOf<GroupEntry?>(null) }
     var route by rememberSaveable { mutableStateOf("home") }
 
     LaunchedEffect(session?.userId) {
@@ -100,6 +102,7 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<Pair<String, String?>?>)
     LaunchedEffect(pending, session?.userId) {
         val (rid, event) = pending ?: return@LaunchedEffect
         if (session != null) {
+            entry = null
             locateEvent = event?.let { rid to it }
             route = "chat:$rid"
             pendingRoom.value = null
@@ -125,6 +128,7 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<Pair<String, String?>?>)
             when {
                 visible.startsWith("chat:") -> ChatScreen(
                     roomId = roomId,
+                    entry = entry?.takeIf { it.roomId == roomId },
                     onBack = { route = "home" },
                     locateEvent = locateEvent?.takeIf { it.first == roomId }?.second,
                     located = { locateEvent = null },
@@ -140,7 +144,10 @@ private fun ChangtingRoot(pendingRoom: MutableStateFlow<Pair<String, String?>?>)
                     }
                 )
                 visible == "home" -> HomeScreen(
-                    onOpenRoom = { route = "chat:$it" },
+                    onOpenRoom = {
+                        entry = repo.groupEntry(it)
+                        route = "chat:$it"
+                    },
                     onAction = { route = it }
                 )
                 else -> RoomActionScreen(visible, { route = "home" }, { route = "chat:$it" })

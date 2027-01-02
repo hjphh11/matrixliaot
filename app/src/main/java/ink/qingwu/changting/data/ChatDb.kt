@@ -212,6 +212,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
             if (!keepPinned) removeMeta("pinned:$roomId")
             removeMeta("unread:$roomId")
             removeMeta("older:$roomId")
+            removeMeta("readBoundary:$roomId")
             val prefix = "history:${roomId.length}:$roomId:"
             delete("meta", "substr(key,1,?)=?", arrayOf(prefix.length.toString(), prefix))
         }
@@ -573,6 +574,25 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context.applicationContext, "c
     fun historyCounts(): Map<String, Long> = readableDatabase.rawQuery(
         "SELECT room_id, COUNT(*) FROM messages WHERE kind NOT IN ('reaction','system') GROUP BY room_id", null
     ).use { cursor -> buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getLong(1)) } }
+
+    // Match listMessages ordering even when several events have the same timestamp.
+    @Synchronized
+    fun unreadStart(entry: GroupEntry, self: String): String? {
+        val boundary = entry.readThrough?.let(::getMessage)?.takeIf { it.roomId == entry.roomId }
+        val lower = if (boundary == null) "" else
+            "AND (m.ts > b.ts OR (m.ts = b.ts AND m.rowid > b.rowid))"
+        return readableDatabase.rawQuery(
+            """SELECT m.event_id FROM messages m
+               JOIN messages h ON h.event_id=? AND h.room_id=m.room_id
+               LEFT JOIN messages b ON b.event_id=?
+               WHERE m.room_id=? AND m.sender<>? AND m.redacted=0 AND m.kind NOT IN ('reaction','system')
+               AND (m.ts < h.ts OR (m.ts = h.ts AND m.rowid <= h.rowid)) $lower
+               ORDER BY m.ts DESC, m.rowid DESC LIMIT ?""",
+            arrayOf(entry.head, boundary?.eventId.orEmpty(), entry.roomId, self, entry.count.toString())
+        ).use { cursor ->
+            if (cursor.count == entry.count && cursor.moveToLast()) cursor.getString(0) else null
+        }
+    }
 
     @Synchronized
     fun historyDepth(room: String, ts: Long): Int = readableDatabase.rawQuery(
